@@ -117,23 +117,42 @@ test("child abuse retains certificate validation without printing certificate nu
   assert.equal(model.preview.canDownload, false);
 });
 
-test("official roster extends beyond its original 100 data rows", async () => {
+test("official roster uses uniform wrapping rows before and after both template boundaries", async () => {
   const model = buildTrainingReportModel({ ...fixture(), reportId: "childAbuse" });
-  model.rows = Array.from({ length: 103 }, () => model.rows[0]);
-  const workbook = new ExcelJS.Workbook();
-  const output = await makeTrainingReportXlsx(model);
-  await workbook.xlsx.load(output);
-  const sheet = workbook.worksheets[0];
-  assert.equal(sheet.getCell("A108").value, 103);
-  assert.equal(sheet.getCell("E108").value, "가교장");
-  assert.deepEqual(sheet.getCell("E105").border, sheet.getCell("E104").border);
+  const item = model.rows[0];
+  const course = "2026 법정의무연수 묶음 과정 — 아동학대 예방 및 신고의무자교육 공통 과정";
   const require = createRequire(import.meta.url);
   const zip = createRequire(require.resolve("exceljs"))("jszip");
-  const original = await zip.loadAsync(await readFile(new URL("./templates/child-abuse-online-roster.xlsx", import.meta.url)));
-  const generated = await zip.loadAsync(output);
-  for (const [path, entry] of Object.entries(original.files)) {
-    if (entry.dir || path === "xl/worksheets/sheet1.xml") continue;
-    assert.deepEqual(await generated.file(path).async("nodebuffer"), await entry.async("nodebuffer"), path);
+  const originalBytes = await readFile(new URL("./templates/child-abuse-online-roster.xlsx", import.meta.url));
+  const original = await zip.loadAsync(originalBytes);
+  const templateBook = new ExcelJS.Workbook();
+  await templateBook.xlsx.load(originalBytes);
+  for (const count of [59, 60, 61, 77, 103]) {
+    model.rows = Array.from({ length: count }, (_, i) => ({ ...item, name: `합성 ${i + 1}`, courseName: course }));
+    const workbook = new ExcelJS.Workbook();
+    const output = await makeTrainingReportXlsx(model);
+    await workbook.xlsx.load(output);
+    const sheet = workbook.worksheets[0];
+    const finalRow = count + 5;
+    assert.equal(sheet.getCell(`A${finalRow}`).value, count);
+    assert.equal(sheet.getCell(`E${finalRow}`).value, `합성 ${count}`);
+    assert.deepEqual(sheet.model.merges, templateBook.worksheets[0].model.merges);
+    assert.deepEqual(sheet.pageSetup, templateBook.worksheets[0].pageSetup);
+    assert.equal(sheet.rowCount, Math.max(105, finalRow));
+    for (let r = 6; r <= finalRow; r++) {
+      const row = sheet.getRow(r);
+      assert.equal(row.height, 48, `count ${count}, row ${r}`);
+      assert.equal(row.getCell(6).alignment.wrapText, true);
+      assert.equal(row.getCell(6).value, course);
+      for (let c = 1; c <= 10; c++) {
+        assert.deepEqual(row.getCell(c).style, templateBook.worksheets[0].getRow(6).getCell(c).style);
+      }
+    }
+    const generated = await zip.loadAsync(output);
+    for (const [path, entry] of Object.entries(original.files)) {
+      if (entry.dir || path === "xl/worksheets/sheet1.xml") continue;
+      assert.deepEqual(await generated.file(path).async("nodebuffer"), await entry.async("nodebuffer"), path);
+    }
   }
 });
 

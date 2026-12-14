@@ -22,17 +22,23 @@ export async function makeChildAbuseRosterXlsx(rows) {
   const lastRow = sheet.rowCount;
   const rowXml = [...xml.matchAll(/<row r="(\d+)"[^>]*>.*?<\/row>/gs)];
   const templates = new Map(rowXml.map(([source, index]) => [Number(index), source]));
+  const dataRow = templates.get(6);
+  if (!dataRow) throw new Error("교육청 엑셀 서식의 명단 행을 확인해 주세요.");
   const end = Math.max(lastRow, rows.length + 5);
   const output = [];
   for (let index = 6; index <= end; index++) {
     const item = rows[index - 6];
-    const values = item && [index - 5, "", "세화여자고등학교", item.position, item.name,
+    if (!item) {
+      const blankRow = templates.get(index);
+      if (!blankRow) throw new Error("교육청 엑셀 서식의 명단 행을 확인해 주세요.");
+      output.push(blankRow.replace(/(<c r="A\d+"[^>]*>)<v>\d+<\/v><\/c>/, "$1</c>"));
+      continue;
+    }
+    const values = [index - 5, "", "세화여자고등학교", item.position, item.name,
       item.courseName, item.educationProvider, item.courseSite,
       item.completionDate instanceof Date ? item.completionDate.toISOString().slice(0, 10) : "", ""];
-    const base = index === end ? lastRow : index >= lastRow ? lastRow - 1 : index;
-    const source = templates.get(base);
-    if (!source) throw new Error("교육청 엑셀 서식의 명단 행을 확인해 주세요.");
-    output.push(source.replace(`r="${base}"`, `r="${index}"`).replace(
+    // The template switches to non-wrapping styles after its first 60 roster rows.
+    output.push(dataRow.replace('<row r="6"', `<row r="${index}" ht="48" customHeight="1"`).replace(
       /<c r="([A-J])\d+"([^>]*?)(?:\/>|>.*?<\/c>)/gs,
       (_, column, style) => {
         const value = values?.[column.charCodeAt(0) - 65];
@@ -43,10 +49,9 @@ export async function makeChildAbuseRosterXlsx(rows) {
       },
     ));
   }
-  const first = templates.get(6);
   const last = templates.get(lastRow);
-  xml = xml.slice(0, xml.indexOf(first)) + output.join("") + xml.slice(xml.indexOf(last) + last.length);
-  xml = xml.replace(/(<dimension ref="A1:J)\d+/, `$1${end}`);
+  xml = xml.slice(0, xml.indexOf(dataRow)) + output.join("") + xml.slice(xml.indexOf(last) + last.length);
+  xml = xml.replace(/(<dimension ref="A1:J)\d+/, (_, prefix) => `${prefix}${end}`);
   zip.file(path, xml);
   return zip.generateAsync({ type: "nodebuffer", compression: "DEFLATE" });
 }
