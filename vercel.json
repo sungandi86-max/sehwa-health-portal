@@ -1,5 +1,8 @@
 {
   "functions": {
+    "api/firebase/admin/training-reports.js": {
+      "includeFiles": "server/templates/child-abuse-online-roster.xlsx"
+    },
     "api/firebase/staff-directory.js": {
       "includeFiles": "node_modules/@expo-google-fonts/noto-sans-kr/400Regular/NotoSansKR_400Regular.ttf"
     }

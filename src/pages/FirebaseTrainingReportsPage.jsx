@@ -159,6 +159,13 @@ function ReportsContent({ displayName }) {
         </dl>
         {preview.unknownCount > 0 && <p className="text-[13px] text-[#9A5B00]">확인필요 {preview.unknownCount}명은 이수명부에서 제외됩니다.</p>}
         {selected.id === "childAbuse" && preview.completionDateMissing > 0 && <p className="break-keep text-[13px] text-[#9A5B00]">완료자의 교육수료일 누락 {preview.completionDateMissing}건은 Excel에서 빈칸으로 표시됩니다.</p>}
+        {selected.id === "childAbuse" && preview.onlineRoster && (
+          <p className="break-keep text-[13px] text-[#9A5B00]">
+            인터넷 강의 명단 {preview.onlineRoster.count}명 · 집합교육 또는 교육방법 미확인으로 제외 {preview.onlineRoster.excluded}명.
+            제출 전 과정명 미입력 {preview.onlineRoster.missingCourse}건, 교육기관 미입력 {preview.onlineRoster.missingProvider}건,
+            사이트 주소 미입력 {preview.onlineRoster.missingSite}건을 확인하세요.
+          </p>
+        )}
         {preview.blockingReasons.length > 0 && <p role="alert" className="rounded-[9px] border border-[#F6D8D8] bg-[#FFF7F7] px-3 py-2 text-[13px] font-medium text-[#B42318]">{preview.blockingReasons.join(" · ")}. 다운로드할 수 없습니다.</p>}
         {preview.performance && <Performance performance={preview.performance} />}
         {preview.resultReport && <ResultReport data={preview.resultReport} />}

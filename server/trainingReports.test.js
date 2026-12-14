@@ -1,19 +1,21 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import { createRequire } from "node:module";
 import ExcelJS from "exceljs";
 import { summarizeResearchRows, summarizeSourceOnlyExceptions } from "./healthMandatoryTrainingAnalysis.js";
 import { buildTrainingReportModel, makeTrainingReportXlsx } from "./trainingReports.js";
 import { hasDirectoryAdminAccess } from "./lib/staffDirectory.js";
 import { createTrainingReportsHandler } from "../api/firebase/admin/training-reports.js";
 
-const sourceHeader = ["순", "직책", "성명", "이수 번호", "교육수료일", "이수상태"];
+const sourceHeader = ["순", "직책", "성명", "이수 번호", "교육수료일", "이수상태", "교육방법", "과정명", "교육기관", "사이트 주소"];
 const exceptionHeader = ["적용연도", "성명", "직책", "제외사유", "확인상태", "비고"];
 
 function fixture() {
   const source = summarizeResearchRows([
     sourceHeader,
-    [1, "교장", "가교장", "CERT-001", "2026. 9. 22.", "이수완료"],
-    [2, "교사", "나교사", "CERT-002", "", "이수완료"],
+    [1, "교장", "가교장", "CERT-001", "2026. 9. 22.", "이수완료", "온라인", "합성 과정", "합성 기관", "https://example.test/course"],
+    [2, "교사", "나교사", "CERT-002", "", "이수완료", "인터넷 강의"],
     [3, "교사", "다교사", "", "", ""],
     [4, "교사", "라휴직", "CERT-004", "", "이수완료"],
     [5, "시간강사", "마강사", "CERT-005", "", "이수완료"],
@@ -60,25 +62,60 @@ test("missing certificate blocks download and source reconciliation errors block
   assert.throws(() => buildTrainingReportModel({ ...data, reportId: "violence" }), /source-only/);
 });
 
-test("child abuse dates are typed in Excel; disability workbook excludes dates", async () => {
+test("child abuse uses official roster cells; disability workbook excludes dates", async () => {
   const data = fixture();
   const child = buildTrainingReportModel({ ...data, reportId: "childAbuse" });
   assert.equal(child.preview.completionDateMissing, 1);
   assert.equal(child.preview.invalidDates, 0);
   const childBook = new ExcelJS.Workbook();
   await childBook.xlsx.load(await makeTrainingReportXlsx(child));
-  const childSheet = childBook.getWorksheet("이수명부");
-  assert.equal(childSheet.getCell("E3").value, "교육수료일");
-  assert.equal(childSheet.getCell("D4").value, "CERT-001");
-  assert.equal(childSheet.getCell("E4").value.toISOString().slice(0, 10), "2026-09-22");
-  assert.equal(childSheet.getCell("E5").value, "");
-  assert.equal(childSheet.getRow(6).hasValues, false);
+  const childSheet = childBook.getWorksheet("이수자 명단(학교용 서식)");
+  assert.ok(childBook.getWorksheet("(시트2)온라인과정 예시"));
+  assert.deepEqual(childSheet.model.merges, ["A1:J1", "F2:J2"]);
+  assert.equal(childSheet.getCell("I3").value, "교육수료일");
+  assert.equal(childSheet.getCell("A4").value, "예시1");
+  assert.equal(childSheet.getCell("A5").value, "예시2");
+  assert.deepEqual(childSheet.getRow(6).values.slice(3, 10), ["세화여자고등학교", "교장", "가교장", "합성 과정", "합성 기관", "https://example.test/course", "2026-09-22"]);
+  assert.equal(childSheet.getCell("I7").value, null);
+  assert.equal(childSheet.getCell("F7").value, null);
+  assert.equal(childSheet.getRow(8).hasValues, false);
+  assert.equal(JSON.stringify(childSheet.getRow(6).values).includes("CERT-"), false);
 
   const disability = buildTrainingReportModel({ ...data, reportId: "disability" });
   const disabilityBook = new ExcelJS.Workbook();
   await disabilityBook.xlsx.load(await makeTrainingReportXlsx(disability));
   assert.equal(disabilityBook.getWorksheet("이수명부").getCell("E3").value, "이수번호");
   assert.equal(disabilityBook.getWorksheet("이수명부").getCell("D4").value, "장애인식개선(사회적)");
+});
+
+test("child abuse excludes in-person and unknown methods without changing completion counts", async () => {
+  const data = fixture();
+  data.source.rows[0].educationMethod = "집합교육";
+  data.source.rows[1].educationMethod = "";
+  const model = buildTrainingReportModel({ ...data, reportId: "childAbuse" });
+  assert.equal(model.preview.completedCount, 2);
+  assert.equal(model.preview.onlineRoster.excluded, 2);
+  assert.equal(model.rows.length, 0);
+});
+
+test("official roster extends beyond its original 100 data rows", async () => {
+  const model = buildTrainingReportModel({ ...fixture(), reportId: "childAbuse" });
+  model.rows = Array.from({ length: 103 }, () => model.rows[0]);
+  const workbook = new ExcelJS.Workbook();
+  const output = await makeTrainingReportXlsx(model);
+  await workbook.xlsx.load(output);
+  const sheet = workbook.worksheets[0];
+  assert.equal(sheet.getCell("A108").value, 103);
+  assert.equal(sheet.getCell("E108").value, "가교장");
+  assert.deepEqual(sheet.getCell("E105").border, sheet.getCell("E104").border);
+  const require = createRequire(import.meta.url);
+  const zip = createRequire(require.resolve("exceljs"))("jszip");
+  const original = await zip.loadAsync(await readFile(new URL("./templates/child-abuse-online-roster.xlsx", import.meta.url)));
+  const generated = await zip.loadAsync(output);
+  for (const [path, entry] of Object.entries(original.files)) {
+    if (entry.dir || path === "xl/worksheets/sheet1.xml") continue;
+    assert.deepEqual(await generated.file(path).async("nodebuffer"), await entry.async("nodebuffer"), path);
+  }
 });
 
 test("invalid nonblank completion date blocks child abuse download", () => {
