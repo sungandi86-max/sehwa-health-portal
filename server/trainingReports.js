@@ -83,6 +83,10 @@ export function buildTrainingReportModel({ reportId, source, exceptions, directo
   const reasons = [];
   if (certificateMissing) reasons.push(`이수완료자의 이수번호 누락 ${certificateMissing}건`);
   if (reportId === "childAbuse" && invalidDates) reasons.push(`교육수료일 형식 오류 ${invalidDates}건`);
+  const childAbuseCourse = reportId === "childAbuse" ? text(source.courseTitle) : "";
+  if (reportId === "childAbuse" && !childAbuseCourse) {
+    reasons.push("연구부 시트 상단의 공통 연수 과정명을 확인해 주세요");
+  }
 
   let performance = null;
   if (reportId === "violence") {
@@ -106,9 +110,9 @@ export function buildTrainingReportModel({ reportId, source, exceptions, directo
     certificateNumber: String(sourceRow.completionNumber ?? ""),
     completionDate: dateFromSheet(sourceRow.completionDate),
     ...(reportId === "childAbuse" ? {
-      courseName: sourceRow.courseName,
-      educationProvider: sourceRow.educationProvider,
-      courseSite: /^https?:\/\/[^\s]+$/i.test(sourceRow.courseSite) ? sourceRow.courseSite : "",
+      courseName: childAbuseCourse,
+      educationProvider: "서울특별시교육청교육연수원",
+      courseSite: "www.seti.go.kr",
     } : {}),
   }));
   return {
@@ -135,9 +139,7 @@ export function buildTrainingReportModel({ reportId, source, exceptions, directo
       ...(reportId === "childAbuse" ? {
         onlineRoster: {
           count: rows.length,
-          missingCourse: rows.filter((row) => !row.courseName).length,
-          missingProvider: rows.filter((row) => !row.educationProvider).length,
-          missingSite: rows.filter((row) => !row.courseSite).length,
+          courseName: childAbuseCourse,
         },
         resultReport: {
           institutionName: "세화여자고등학교",

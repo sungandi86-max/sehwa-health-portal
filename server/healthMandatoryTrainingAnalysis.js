@@ -356,6 +356,26 @@ export function buildPlan(sourceRows, directory, exceptionSummary, taskYear) {
   };
 }
 
+function readResearchCourseTitle(rows) {
+  const labeled = new Set();
+  const headings = new Set();
+  const label = /^(?:연수\s*)?과정\s*명\s*(?::\s*(.*))?$/u;
+  for (const row of rows) {
+    const cells = row.map(text).filter(Boolean);
+    cells.forEach((value, index) => {
+      const match = value.match(label);
+      if (match) {
+        const title = match[1]?.trim() || cells[index + 1];
+        if (title && !label.test(title)) labeled.add(title);
+      } else if (/^\d{4}(?:\s*학년도?|년)?\s+.*(?:연수|교육).*과정/u.test(value)) {
+        headings.add(value);
+      }
+    });
+  }
+  const titles = labeled.size ? labeled : headings;
+  return titles.size === 1 ? [...titles][0] : "";
+}
+
 export function summarizeResearchRows(values) {
   const headerInfo = findResearchHeaderRow(values);
   if (headerInfo.parseStatus !== "success") {
@@ -420,6 +440,7 @@ export function summarizeResearchRows(values) {
 
   return {
     headerInfo,
+    courseTitle: readResearchCourseTitle(values.slice(0, headerInfo.dataStartRowIndex - 1)),
     rows,
     stats: {
       sourceRows: Math.max(values.length - headerInfo.dataStartRowIndex, 0),

@@ -11,8 +11,9 @@ import { createTrainingReportsHandler } from "../api/firebase/admin/training-rep
 const sourceHeader = ["순", "직책", "성명", "이수 번호", "교육수료일", "이수상태", "과정명", "교육기관", "사이트 주소"];
 const exceptionHeader = ["적용연도", "성명", "직책", "제외사유", "확인상태", "비고"];
 
-function fixture() {
+function fixture(titleRows = [["2026 법정의무연수 묶음 과정"]]) {
   const source = summarizeResearchRows([
+    ...titleRows,
     sourceHeader,
     [1, "교장", "가교장", "CERT-001", "2026. 9. 22.", "이수완료", "합성 과정", "합성 기관", "https://example.test/course"],
     [2, "교사", "나교사", "CERT-002", "", "이수완료"],
@@ -78,10 +79,11 @@ test("child abuse uses official roster cells; disability workbook excludes dates
   assert.equal(childSheet.getCell("I3").value, "교육수료일");
   assert.equal(childSheet.getCell("A4").value, "예시1");
   assert.equal(childSheet.getCell("A5").value, "예시2");
-  assert.deepEqual(childSheet.getRow(6).values.slice(3, 10), ["세화여자고등학교", "교장", "가교장", "합성 과정", "합성 기관", "https://example.test/course", "2026-09-22"]);
+  const commonCourse = ["2026 법정의무연수 묶음 과정", "서울특별시교육청교육연수원", "www.seti.go.kr"];
+  assert.deepEqual(childSheet.getRow(6).values.slice(3, 10), ["세화여자고등학교", "교장", "가교장", ...commonCourse, "2026-09-22"]);
   assert.equal(childSheet.getCell("I7").value, null);
   assert.equal(childSheet.getCell("E7").value, "나교사");
-  assert.equal(childSheet.getCell("F7").value, null);
+  assert.deepEqual(childSheet.getRow(7).values.slice(6, 9), commonCourse);
   assert.equal(childSheet.getRow(8).hasValues, false);
   assert.equal(JSON.stringify(childSheet.getRow(6).values).includes("CERT-"), false);
 
@@ -90,6 +92,21 @@ test("child abuse uses official roster cells; disability workbook excludes dates
   await disabilityBook.xlsx.load(await makeTrainingReportXlsx(disability));
   assert.equal(disabilityBook.getWorksheet("이수명부").getCell("E3").value, "이수번호");
   assert.equal(disabilityBook.getWorksheet("이수명부").getCell("D4").value, "장애인식개선(사회적)");
+});
+
+test("child abuse follows a renamed top-of-sheet course and blocks missing or ambiguous titles", async () => {
+  const renamed = fixture([["연수 과정명", "2026 변경된 공통 연수"]]);
+  const model = buildTrainingReportModel({ ...renamed, reportId: "childAbuse" });
+  assert.equal(model.preview.canDownload, true);
+  assert.ok(model.rows.every((row) => row.courseName === "2026 변경된 공통 연수"));
+  for (const top of [[], [["과정명: 과정 A"], ["과정명: 과정 B"]]]) {
+    const data = fixture(top);
+    const blocked = buildTrainingReportModel({ ...data, reportId: "childAbuse" });
+    assert.equal(blocked.preview.canDownload, false);
+    assert.match(blocked.preview.blockingReasons.join(" "), /시트 상단의 공통 연수 과정명/);
+    await assert.rejects(makeTrainingReportXlsx(blocked));
+    assert.equal(buildTrainingReportModel({ ...data, reportId: "disability" }).preview.canDownload, true);
+  }
 });
 
 test("child abuse retains certificate validation without printing certificate numbers", () => {

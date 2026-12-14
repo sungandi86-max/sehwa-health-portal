@@ -162,8 +162,7 @@ function ReportsContent({ displayName }) {
         {selected.id === "childAbuse" && preview.onlineRoster && (
           <p className="break-keep text-[13px] text-[#9A5B00]">
             인터넷 강의 명단 {preview.onlineRoster.count}명.
-            제출 전 과정명 미입력 {preview.onlineRoster.missingCourse}건, 교육기관 미입력 {preview.onlineRoster.missingProvider}건,
-            사이트 주소 미입력 {preview.onlineRoster.missingSite}건을 확인하세요.
+            {preview.onlineRoster.courseName && ` 공통 과정: ${preview.onlineRoster.courseName}`}
           </p>
         )}
         {preview.blockingReasons.length > 0 && <p role="alert" className="rounded-[9px] border border-[#F6D8D8] bg-[#FFF7F7] px-3 py-2 text-[13px] font-medium text-[#B42318]">{preview.blockingReasons.join(" · ")}. 다운로드할 수 없습니다.</p>}
