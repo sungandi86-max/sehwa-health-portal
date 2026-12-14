@@ -161,7 +161,7 @@ function ReportsContent({ displayName }) {
         {selected.id === "childAbuse" && preview.completionDateMissing > 0 && <p className="break-keep text-[13px] text-[#9A5B00]">완료자의 교육수료일 누락 {preview.completionDateMissing}건은 Excel에서 빈칸으로 표시됩니다.</p>}
         {selected.id === "childAbuse" && preview.onlineRoster && (
           <p className="break-keep text-[13px] text-[#9A5B00]">
-            인터넷 강의 명단 {preview.onlineRoster.count}명 · 집합교육 또는 교육방법 미확인으로 제외 {preview.onlineRoster.excluded}명.
+            인터넷 강의 명단 {preview.onlineRoster.count}명.
             제출 전 과정명 미입력 {preview.onlineRoster.missingCourse}건, 교육기관 미입력 {preview.onlineRoster.missingProvider}건,
             사이트 주소 미입력 {preview.onlineRoster.missingSite}건을 확인하세요.
           </p>

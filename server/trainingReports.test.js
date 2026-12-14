@@ -8,14 +8,14 @@ import { buildTrainingReportModel, makeTrainingReportXlsx } from "./trainingRepo
 import { hasDirectoryAdminAccess } from "./lib/staffDirectory.js";
 import { createTrainingReportsHandler } from "../api/firebase/admin/training-reports.js";
 
-const sourceHeader = ["순", "직책", "성명", "이수 번호", "교육수료일", "이수상태", "교육방법", "과정명", "교육기관", "사이트 주소"];
+const sourceHeader = ["순", "직책", "성명", "이수 번호", "교육수료일", "이수상태", "과정명", "교육기관", "사이트 주소"];
 const exceptionHeader = ["적용연도", "성명", "직책", "제외사유", "확인상태", "비고"];
 
 function fixture() {
   const source = summarizeResearchRows([
     sourceHeader,
-    [1, "교장", "가교장", "CERT-001", "2026. 9. 22.", "이수완료", "온라인", "합성 과정", "합성 기관", "https://example.test/course"],
-    [2, "교사", "나교사", "CERT-002", "", "이수완료", "인터넷 강의"],
+    [1, "교장", "가교장", "CERT-001", "2026. 9. 22.", "이수완료", "합성 과정", "합성 기관", "https://example.test/course"],
+    [2, "교사", "나교사", "CERT-002", "", "이수완료"],
     [3, "교사", "다교사", "", "", ""],
     [4, "교사", "라휴직", "CERT-004", "", "이수완료"],
     [5, "시간강사", "마강사", "CERT-005", "", "이수완료"],
@@ -65,6 +65,9 @@ test("missing certificate blocks download and source reconciliation errors block
 test("child abuse uses official roster cells; disability workbook excludes dates", async () => {
   const data = fixture();
   const child = buildTrainingReportModel({ ...data, reportId: "childAbuse" });
+  assert.equal(child.preview.completedCount, 2);
+  assert.equal(child.preview.onlineRoster.count, child.preview.completedCount);
+  assert.equal(child.rows.length, child.preview.completedCount);
   assert.equal(child.preview.completionDateMissing, 1);
   assert.equal(child.preview.invalidDates, 0);
   const childBook = new ExcelJS.Workbook();
@@ -77,6 +80,7 @@ test("child abuse uses official roster cells; disability workbook excludes dates
   assert.equal(childSheet.getCell("A5").value, "예시2");
   assert.deepEqual(childSheet.getRow(6).values.slice(3, 10), ["세화여자고등학교", "교장", "가교장", "합성 과정", "합성 기관", "https://example.test/course", "2026-09-22"]);
   assert.equal(childSheet.getCell("I7").value, null);
+  assert.equal(childSheet.getCell("E7").value, "나교사");
   assert.equal(childSheet.getCell("F7").value, null);
   assert.equal(childSheet.getRow(8).hasValues, false);
   assert.equal(JSON.stringify(childSheet.getRow(6).values).includes("CERT-"), false);
@@ -88,14 +92,12 @@ test("child abuse uses official roster cells; disability workbook excludes dates
   assert.equal(disabilityBook.getWorksheet("이수명부").getCell("D4").value, "장애인식개선(사회적)");
 });
 
-test("child abuse excludes in-person and unknown methods without changing completion counts", async () => {
+test("child abuse retains certificate validation without printing certificate numbers", () => {
   const data = fixture();
-  data.source.rows[0].educationMethod = "집합교육";
-  data.source.rows[1].educationMethod = "";
+  data.source.rows[0].completionNumber = "";
   const model = buildTrainingReportModel({ ...data, reportId: "childAbuse" });
-  assert.equal(model.preview.completedCount, 2);
-  assert.equal(model.preview.onlineRoster.excluded, 2);
-  assert.equal(model.rows.length, 0);
+  assert.equal(model.preview.certificateMissing, 1);
+  assert.equal(model.preview.canDownload, false);
 });
 
 test("official roster extends beyond its original 100 data rows", async () => {

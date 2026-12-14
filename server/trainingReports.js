@@ -63,7 +63,7 @@ export function buildTrainingReportModel({ reportId, source, exceptions, directo
   const plan = buildPlan(source.rows, directory, exceptions, 2026);
   const snapshotPlan = buildSnapshotPlan(source.rows, directory, exceptions, { taskYear: 2026 });
   assertSafeApply(source, exceptions, plan, snapshotPlan, taskEnabled);
-  if (reportId !== "childAbuse" && source.headerInfo.indexes.completionNumber === null) {
+  if (source.headerInfo.indexes.completionNumber === null) {
     throw new Error("연구부 시트에서 이수 번호 열을 찾지 못했습니다.");
   }
   if (reportId === "childAbuse" && source.headerInfo.indexes.completionDate === null) {
@@ -76,14 +76,12 @@ export function buildTrainingReportModel({ reportId, source, exceptions, directo
   const current = plan.matchedActiveItems;
   const completed = current.filter(({ sourceRow }) => text(sourceRow.sourceStatus) === "이수완료");
   const certificateMissing = completed.filter(({ sourceRow }) => !String(sourceRow.completionNumber ?? "").trim()).length;
-  const exportItems = reportId === "childAbuse" ? completed.filter(({ sourceRow }) =>
-    ["온라인", "온라인교육", "인터넷강의"].includes(text(sourceRow.educationMethod).replace(/\s+/g, ""))) : completed;
-  const dateMissing = exportItems.filter(({ sourceRow }) => !text(sourceRow.completionDate)).length;
-  const invalidDates = exportItems.filter(({ sourceRow }) => {
+  const dateMissing = completed.filter(({ sourceRow }) => !text(sourceRow.completionDate)).length;
+  const invalidDates = completed.filter(({ sourceRow }) => {
     return text(sourceRow.completionDate) && dateFromSheet(sourceRow.completionDate) === "invalid";
   }).length;
   const reasons = [];
-  if (reportId !== "childAbuse" && certificateMissing) reasons.push(`이수완료자의 이수번호 누락 ${certificateMissing}건`);
+  if (certificateMissing) reasons.push(`이수완료자의 이수번호 누락 ${certificateMissing}건`);
   if (reportId === "childAbuse" && invalidDates) reasons.push(`교육수료일 형식 오류 ${invalidDates}건`);
 
   let performance = null;
@@ -101,7 +99,7 @@ export function buildTrainingReportModel({ reportId, source, exceptions, directo
     };
   }
 
-  const rows = exportItems.map(({ sourceRow, match }, index) => ({
+  const rows = completed.map(({ sourceRow, match }, index) => ({
     no: index + 1,
     position: match.position,
     name: match.name,
@@ -137,7 +135,6 @@ export function buildTrainingReportModel({ reportId, source, exceptions, directo
       ...(reportId === "childAbuse" ? {
         onlineRoster: {
           count: rows.length,
-          excluded: completed.length - rows.length,
           missingCourse: rows.filter((row) => !row.courseName).length,
           missingProvider: rows.filter((row) => !row.educationProvider).length,
           missingSite: rows.filter((row) => !row.courseSite).length,
