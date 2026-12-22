@@ -184,9 +184,9 @@ export async function readGoogleSheetValues({ spreadsheetId, range }) {
   return Array.isArray(response.data.values) ? response.data.values : [];
 }
 
-export async function readStaffDirectory({ allowInvalidEmploymentStatus = true } = {}) {
+export async function readStaffDirectory({ allowInvalidEmploymentStatus = true, context = process.env } = {}) {
   return normalizeDirectory(await readGoogleSheetValues({
-    spreadsheetId: trainingSpreadsheetId(),
+    spreadsheetId: trainingSpreadsheetId(context),
     range: STAFF_ROSTER_RANGE,
   }), { allowInvalidEmploymentStatus });
 }

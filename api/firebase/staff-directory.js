@@ -31,6 +31,7 @@ import { handleCprCertificateAuditResource } from "../../server/lib/cprCertifica
 import { handleTbCertificateAuditResource } from "../../server/lib/tbCertificateAuditApi.js";
 import { handleStudentSubmissionAuditResource } from "../../server/lib/studentSubmissionAuditApi.js";
 import { handleHealthScreeningTypeRequest } from "../../server/lib/healthScreeningTypeApi.js";
+import { handleNhisCheckupRequest } from "../../server/lib/nhisCheckupApi.js";
 import { handleTbScreeningWorkflowRequest } from "../../server/lib/tbScreeningWorkflowApi.js";
 import { handleSubmissionFileAccessResource } from "../../server/lib/submissionFileAccessApi.js";
 
@@ -245,6 +246,9 @@ export async function staffDirectoryHandler(req, res, { context = process.env, t
     }
     if (req.query?.resource === "health-screening-types") {
       return await handleHealthScreeningTypeRequest(req, res);
+    }
+    if (req.query?.resource === "nhis-checkups") {
+      return await handleNhisCheckupRequest(req, res, { context });
     }
     if (req.query?.resource === "tb-screening-workflow") {
       return await handleTbScreeningWorkflowRequest(req, res);

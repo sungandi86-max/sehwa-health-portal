@@ -51,7 +51,7 @@ try {
     GCLOUD_PROJECT: PROJECT_ID, GOOGLE_CLOUD_PROJECT: PROJECT_ID, SEHWA_RULES_RUNNER: "local-only" });
   const rulesFile = resolve(directory, "firestore.rules");
   await writeFile(rulesFile, await readFile(resolve(root, "firestore.rules")));
-  emulator = spawn("java", ["-jar", jarPath, "--host", "127.0.0.1", "--port", String(port),
+  emulator = spawn("java", ["-Duser.language=en", "-Duser.country=US", "-jar", jarPath, "--host", "127.0.0.1", "--port", String(port),
     "--project_id", PROJECT_ID, "--single_project_mode", "true", "--rules", rulesFile], { cwd: directory, env, stdio: ["ignore", "pipe", "pipe"] });
   let launchError;
   emulator.once("error", (error) => { launchError = error; });

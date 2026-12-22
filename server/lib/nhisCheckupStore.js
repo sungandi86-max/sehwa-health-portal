@@ -1,0 +1,244 @@
+import { firebaseRuntimePolicy } from "../../common/firebaseEnvironment.js";
+import { validateFirestoreDb } from "../../common/firestoreResources.js";
+import { getAssignmentId, CURRENT_SCHOOL_YEAR, CURRENT_SEMESTER } from "./staffDirectory.js";
+
+const id = (value) => typeof value === "string" && /^[A-Za-z0-9_-]{1,128}$/.test(value);
+const today = (time) => new Date(Date.parse(time) + 9 * 3600000).toISOString().slice(0, 10);
+const date = (value) => typeof value === "string" && /^\d{4}-\d{2}-\d{2}$/.test(value)
+  && Number.isFinite(Date.parse(value)) && new Date(value).toISOString().slice(0, 10) === value;
+const oneOf = (value, choices) => choices.includes(value);
+const fail = (status, message) => { throw new NhisError(status, message); };
+const check = (condition) => { if (!condition) fail(400, "공단검진 요청 값을 확인해 주세요."); };
+
+export class NhisError extends Error {
+  constructor(status, message) { super(message); this.status = status; }
+}
+
+export function createNhisStore(db, context) {
+  const policy = firebaseRuntimePolicy(context);
+  if (policy.environment !== "qa" || context.NHIS_CHECKUP_QA_ENABLED !== "true") {
+    fail(503, "공단검진 기능이 활성화되지 않았습니다.");
+  }
+  validateFirestoreDb(policy, db);
+  const collection = (name) => db.collection(`nhis_${name}_qa`);
+  const grantRef = (uid) => collection("grants").doc(uid);
+  const read = (snap) => snap.exists ? snap.data() : null;
+  const health = (actor) => actor.roles.includes("health_teacher");
+  const enabledGrant = (grant, actor) => grant?.active === true && grant.staffId === actor.staffId && grant.uid === actor.uid
+    && grant.assignmentId === getAssignmentId(actor.uid);
+  const manager = (actor, grant) => health(actor) || enabledGrant(grant, actor);
+  const safe = (item) => item && ({
+    calendarYear: item.calendarYear, staffId: item.staffId, revision: item.revision,
+    survey: item.survey ?? null, edi: item.edi ?? null, yearEnd: item.yearEnd ?? null,
+    deferral: item.deferral ?? null, evidenceState: item.evidence ? "recheck_required" : "unlinked",
+    eligibilityState: item.survey?.eligibility ?? "unknown",
+    surveyResponseState: item.survey ? "answered" : "unanswered",
+    planState: item.survey?.plan ?? "unanswered",
+    ediState: item.edi?.state ?? "unknown",
+  });
+  const yearOf = (value) => {
+    check((typeof value === "number" || typeof value === "string") && /^20\d\d$/.test(String(value)));
+    return Number(value);
+  };
+  const yearDate = (value, year) => date(value) && value.startsWith(`${year}-`);
+  const windowOpen = (period, time) => period && period.start <= today(time) && today(time) <= period.end;
+  const recordRef = (year, staffId) => collection("records").doc(`${year}_${staffId}`);
+  async function evidenceState(reader, year, staffId, link) {
+    if (!link) return "unlinked";
+    try {
+      return await verifiedEvidence(db, reader, year, staffId, link.submissionId) === link.approvalRevision
+        ? "verified" : "recheck_required";
+    } catch (error) {
+      return error instanceof NhisError && error.status === 422 ? "invalid" : "recheck_required";
+    }
+  }
+
+  return {
+    async get(actor, input, readActiveStaff) {
+      const year = yearOf(input.calendarYear);
+      const window = read(await collection("settings").doc(String(year)).get());
+      if (input.scope === undefined || input.scope === "self") {
+        if (input.staffId !== undefined && input.staffId !== actor.staffId) fail(403, "본인 기록만 조회할 수 있습니다.");
+        const record = read(await recordRef(year, actor.staffId).get());
+        const item = safe(record);
+        if (item) item.evidenceState = await evidenceState((ref) => ref.get(), year, actor.staffId, record.evidence);
+        return { item, window };
+      }
+      check(["management", "rounds", "evidence"].includes(input.scope) && (input.after === undefined || id(input.after)));
+      if (!manager(actor, read(await grantRef(actor.uid).get()))) fail(403, "공단검진 관리 권한이 필요합니다.");
+      if (input.scope === "evidence") {
+        check(id(input.staffId));
+        const item = read(await recordRef(year, input.staffId).get());
+        return { evidenceState: await evidenceState((ref) => ref.get(), year, input.staffId, item?.evidence) };
+      }
+      if (input.scope === "rounds") {
+        check(id(input.staffId) && (input.after === undefined || date(input.after)));
+        const query = collection("records").doc(`${year}_${input.staffId}`).collection("ediRounds").orderBy("asOf", "desc");
+        const items = (await (input.after ? query.startAfter(input.after) : query).limit(101).get()).docs;
+        return { items: items.slice(0, 100).map((doc) => doc.data()), next: items.length > 100 ? items[99].id : null };
+      }
+      const directory = await readActiveStaff();
+      const ids = new Set();
+      for (const person of directory) {
+        if (!id(person.staffId) || ids.has(person.staffId)) fail(503, "교직원 명단의 ID를 확인해 주세요.");
+        ids.add(person.staffId);
+      }
+      const page = directory.filter((item) => item.employmentStatus === "재직"
+        && (input.after === undefined || item.staffId > input.after))
+        .sort((a, b) => a.staffId < b.staffId ? -1 : 1).slice(0, 101);
+      const selected = page.slice(0, 100);
+      const snapshots = selected.length ? await db.getAll(...selected.map(({ staffId }) => recordRef(year, staffId))) : [];
+      return { items: selected.map(({ staffId, name, department }, index) => ({
+        ...safe(read(snapshots[index]) ?? { staffId, calendarYear: year, revision: 0 }), name, department,
+      })), window, next: page.length > 100 ? selected.at(-1).staffId : null };
+    },
+
+    async change(actor, input, timestamp, validateStaff) {
+      const { action, requestId, expectedRevision, values } = input;
+      check(id(requestId) && Number.isSafeInteger(expectedRevision) && expectedRevision >= 0
+        && values && typeof values === "object" && !Array.isArray(values));
+      const grantAction = ["grant", "revoke"].includes(action);
+      const settings = action === "settings";
+      const self = ["survey", "yearEnd"].includes(action);
+      check(grantAction || settings || self || ["edi", "ediCorrect", "deferral", "evidence"].includes(action));
+      const fields = { grant: ["confirmed"], revoke: ["confirmed"], settings: ["survey", "yearEnd"],
+        survey: ["eligibility", "plan", "month"], yearEnd: ["choice", "plannedDate"], edi: ["asOf", "state"],
+        ediCorrect: ["asOf", "state"], deferral: ["state", "processedDate"], evidence: ["submissionId"] };
+      check(Object.keys(values).every((key) => fields[action].includes(key)));
+      if (settings) for (const period of [values.survey, values.yearEnd]) {
+        check(period && typeof period === "object" && !Array.isArray(period) && Object.keys(period).every((key) => ["start", "end"].includes(key)));
+      }
+      const year = grantAction ? null : yearOf(input.calendarYear);
+      const staffId = self ? actor.staffId : input.staffId;
+      if (self && input.staffId !== undefined && input.staffId !== actor.staffId) fail(403, "본인 기록만 응답할 수 있습니다.");
+      if ((grantAction || settings || action === "evidence") && !health(actor)) fail(403, "보건교사 권한이 필요합니다.");
+      const edi = ["edi", "ediCorrect"].includes(action);
+      if (edi || action === "deferral") {
+        const grant = read(await grantRef(actor.uid).get());
+        if (!(edi ? manager(actor, grant) : enabledGrant(grant, actor))) fail(403, "EDI 처리 권한이 필요합니다.");
+      }
+      if (grantAction) check(values.confirmed === true && id(input.targetUid) && input.targetUid !== actor.uid && id(staffId));
+      if (!grantAction && !settings) check(id(staffId));
+      if (["grant", "edi", "ediCorrect", "deferral", "evidence"].includes(action)) await validateStaff(staffId);
+      const ref = grantAction ? grantRef(input.targetUid) : settings ? collection("settings").doc(String(year))
+        : collection("records").doc(`${year}_${staffId}`);
+      const fingerprint = JSON.stringify([action, staffId ?? null, expectedRevision, Object.keys(values).sort().map((key) => [key, values[key]])]);
+      return db.runTransaction(async (tx) => {
+        if (edi || action === "deferral") {
+          const grant = read(await tx.get(grantRef(actor.uid)));
+          if (!(edi ? manager(actor, grant) : enabledGrant(grant, actor))) fail(403, "EDI 처리 권한이 필요합니다.");
+        }
+        const receipt = ref.collection("requests").doc(`${actor.uid}.${requestId}`);
+        const prior = read(await tx.get(receipt));
+        if (prior) {
+          if (prior.fingerprint !== fingerprint) fail(409, "이미 사용한 요청 번호입니다.");
+          return { revision: prior.revision, duplicate: true };
+        }
+        const current = read(await tx.get(ref)) || {};
+        if ((current.revision || 0) !== expectedRevision) fail(409, "다른 변경이 저장되었습니다. 새로고침해 주세요.");
+        let change;
+        if (grantAction) {
+          const assignmentId = getAssignmentId(input.targetUid);
+          if (action === "grant") {
+            const assignment = read(await tx.get(db.collection("user_assignments").doc(assignmentId)));
+            if (assignment?.active !== true || assignment.uid !== input.targetUid || assignment.staffId !== staffId
+              || assignment.schoolYear !== CURRENT_SCHOOL_YEAR || assignment.semester !== CURRENT_SEMESTER
+              || !assignment.roles?.includes("staff")) fail(403, "위임 대상의 현재 교직원 연결을 확인해 주세요.");
+          } else if (current.staffId !== staffId || current.uid !== input.targetUid) fail(404, "위임 기록을 찾을 수 없습니다.");
+          change = { uid: input.targetUid, staffId, assignmentId, active: action === "grant" };
+        } else if (settings) {
+          const { survey, yearEnd } = values;
+          for (const period of [survey, yearEnd]) check(yearDate(period?.start, year) && yearDate(period?.end, year) && period.start <= period.end);
+          check(survey.end < yearEnd.start);
+          change = { survey: { start: survey.start, end: survey.end }, yearEnd: { start: yearEnd.start, end: yearEnd.end } };
+        } else if (self) {
+          const periods = read(await tx.get(collection("settings").doc(String(year))));
+          if (!windowOpen(periods?.[action], timestamp)) fail(409, "현재 응답 기간이 아닙니다.");
+          if (action === "survey") {
+            check(oneOf(values.eligibility, ["eligible", "not_eligible", "unsure"])
+              && oneOf(values.plan, ["nhis", "combined", "already_examined", "undecided"])
+              && (values.month == null || Number.isInteger(values.month) && values.month >= 1 && values.month <= 12));
+            change = { survey: { eligibility: values.eligibility, plan: values.plan, month: values.month ?? null } };
+          } else {
+            check(oneOf(values.choice, ["already_examined", "planned", "defer_requested", "contact_requested"])
+              && (values.choice === "planned" ? yearDate(values.plannedDate, year) && values.plannedDate >= today(timestamp) : values.plannedDate == null));
+            if (current.edi?.state !== "not_examined" || current.deferral) fail(409, "현재 연말 응답 대상이 아닙니다.");
+            change = { yearEnd: { choice: values.choice, plannedDate: values.plannedDate ?? null } };
+          }
+        } else if (edi) {
+          const { asOf, state } = values;
+          check(yearDate(asOf, year) && asOf <= today(timestamp) && oneOf(state, ["not_examined", "examined", "not_eligible"]));
+          if (current.edi?.asOf > asOf) fail(409, "최근 확인보다 이전 회차입니다.");
+          const round = ref.collection("ediRounds").doc(asOf);
+          const existingRound = read(await tx.get(round));
+          if (action === "ediCorrect") {
+            if (!existingRound || current.edi?.asOf !== asOf || current.edi.state === state) {
+              fail(409, "현재 기준일의 기존 EDI 상태와 다른 값만 정정할 수 있습니다.");
+            }
+          } else if (existingRound) fail(409, "같은 기준일의 EDI 확인이 이미 기록되었습니다.");
+          change = { edi: { asOf, state } };
+          const event = { previous: current.edi ?? null, ...change.edi, action, actor: actor.staffId, timestamp };
+          if (existingRound) {
+            tx.set(round, { ...existingRound, latestCorrection: event });
+            tx.create(round.collection("corrections").doc(String(expectedRevision + 1)), event);
+          } else tx.create(round, event);
+        } else if (action === "deferral") {
+          const from = current.deferral?.state ?? "unprocessed";
+          check(current.yearEnd?.choice === "defer_requested");
+          check((from === "unprocessed" && values.state === "processing") ||
+            (from === "processing" && oneOf(values.state, ["edi_processed", "closed_unprocessed"])));
+          if (values.state === "edi_processed") check(yearDate(values.processedDate, year) && values.processedDate <= today(timestamp));
+          change = { deferral: { state: values.state, processedDate: values.state === "edi_processed" ? values.processedDate : null } };
+        } else {
+          check(id(values.submissionId));
+          let revision;
+          try { revision = await verifiedEvidence(db, (source) => tx.get(source), year, staffId, values.submissionId); }
+          catch (error) {
+            if (error instanceof NhisError) fail(409, error.message);
+            throw error;
+          }
+          change = { evidence: { submissionId: values.submissionId, approvalRevision: revision } };
+        }
+        const revision = expectedRevision + 1;
+        const next = { ...current, ...change, ...(!settings && !grantAction ? { staffId, calendarYear: year } : {}),
+          revision, updatedAt: timestamp };
+        tx.set(ref, next);
+        tx.create(ref.collection("history").doc(String(revision)), {
+          action, actor: actor.staffId, timestamp, revision,
+          before: Object.fromEntries(Object.keys(change).map((key) => [key, current[key] ?? null])), after: change,
+        });
+        tx.create(receipt, { revision, fingerprint });
+        return { revision, duplicate: false };
+      });
+    },
+  };
+}
+
+async function verifiedEvidence(db, get, year, staffId, submissionId) {
+  check(id(submissionId));
+  const statusRef = db.collection("staff_submission_status_qa").doc(`${staffId}_tb-screening-${year}`);
+  const [evidenceSnap, statusSnap] = await Promise.all([
+    get(db.collection("tb_certificate_submissions_qa").doc(submissionId)), get(statusRef),
+  ]);
+  const evidence = evidenceSnap.data();
+  const audit = statusSnap.data();
+  if (evidence?.reviewState === "invalid" && evidence.staffId === staffId
+    && evidence.subjectStaffId === staffId && evidence.schoolYear === year) fail(422, "무효 증빙입니다.");
+  const fileId = evidence?.fileId || evidence?.evidenceFiles?.[0]?.fileId;
+  const revision = audit?.revision;
+  if (!Number.isSafeInteger(revision) || revision < 1) fail(409, "유효한 증빙 확인 이력이 없습니다.");
+  const approval = (await get(statusRef.collection("confirmationHistory").doc(String(revision)))).data();
+  if (evidence?.environment !== "qa" || evidence.staffId !== staffId || evidence.subjectStaffId !== staffId
+    || evidence.submissionId !== submissionId || evidence.schoolYear !== year || !date(evidence.checkupDate)
+    || !evidence.checkupDate.startsWith(`${year}-`)
+    || evidence.documentType !== "국민건강보험공단 발급 건강검진확인서" || evidence.reviewState !== "confirmed"
+    || evidence.status !== "completed" || !id(fileId) || audit.staffId !== staffId || audit.schoolYear !== year
+    || audit.discrepancy || audit.evidenceSubmissionId !== submissionId
+    || approval?.action !== "confirm" || approval.schoolYear !== year || !id(approval.confirmedBy)
+    || typeof approval.confirmedAt !== "string" || !Number.isFinite(Date.parse(approval.confirmedAt))
+    || approval.confirmedBy !== evidence.reviewedBy || approval.confirmedAt !== evidence.reviewedAt
+    || approval.evidenceSnapshot?.fileId !== fileId || approval.evidenceSubmissionId !== submissionId) {
+    fail(409, "동일 교직원·연도의 공단 확인서와 유효한 승인 이력을 확인해 주세요.");
+  }
+  return revision;
+}

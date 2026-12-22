@@ -7,6 +7,10 @@ import { collection, doc, setDoc, getDoc, getDocs, updateDoc, deleteDoc, query, 
 import { actors, resources, serverLedgers, assignment, status, submission, infection, accessRequest } from "./fixtures.mjs";
 import { PROJECT_ID, requireLocalTarget } from "./safety.mjs";
 import { auditAssignments, runAudit } from "../../scripts/auditAssignmentsReadOnly.mjs";
+import { initializeApp as initAdmin, deleteApp } from "firebase-admin/app";
+import { getFirestore as adminFirestore } from "firebase-admin/firestore";
+import { createNhisStore } from "../../server/lib/nhisCheckupStore.js";
+import { getAssignmentId, CURRENT_SCHOOL_YEAR, CURRENT_SEMESTER } from "../../server/lib/staffDirectory.js";
 
 // Deliberately outside Node's default test discovery: npm test must not silently
 // skip integration cases. npm run test:rules requires a real local emulator.
@@ -14,6 +18,77 @@ if (process.env.SEHWA_RULES_RUNNER !== "local-only") throw new Error("USE_LOCAL_
 const target = requireLocalTarget(process.env.GCLOUD_PROJECT, process.env.FIRESTORE_EMULATOR_HOST);
 let environment;
 const evidence = [];
+
+test("NHIS Emulator: direct denial, roster, delegated transaction, correction and evidence revalidation", async () => {
+  const app = initAdmin({ projectId: PROJECT_ID }, "nhis-integration");
+  const db = adminFirestore(app);
+  const store = createNhisStore(db, { APP_ENV: "qa", QA_FIREBASE_PROJECT_ID: PROJECT_ID, NHIS_CHECKUP_QA_ENABLED: "true" });
+  const teacher = { uid: "nhis-teacher", staffId: "NT", roles: ["health_teacher"] };
+  const clerk = { uid: "nhis-clerk", staffId: "NC", roles: ["staff"] };
+  const staff = { uid: "nhis-staff", staffId: "NS", roles: ["staff"] };
+  const timestamp = "2026-11-25T03:00:00.000Z";
+  const input = (action, revision, values, extra = {}) => ({
+    calendarYear: 2026, action, expectedRevision: revision, requestId: `${action}-${revision}`, values, ...extra,
+  });
+  const change = (actor, request) => store.change(actor, request, timestamp, async (id) => {
+    assert.ok([staff.staffId, clerk.staffId].includes(id));
+  });
+  const ref = db.doc("nhis_records_qa/2026_NS");
+  try {
+    await db.doc(`user_assignments/${getAssignmentId(clerk.uid)}`).set({
+      uid: clerk.uid, staffId: clerk.staffId, active: true, roles: clerk.roles,
+      schoolYear: CURRENT_SCHOOL_YEAR, semester: CURRENT_SEMESTER,
+    });
+    await assert.rejects(store.get(staff, { calendarYear: 2026, staffId: clerk.staffId }), { status: 403 });
+    const { items } = await store.get(teacher, { calendarYear: 2026, scope: "management" },
+      async () => [{ staffId: staff.staffId, employmentStatus: "재직", name: "fixture", department: "fixture" }]);
+    assert.equal(items[0].surveyResponseState, "unanswered");
+    assert.equal((await ref.get()).exists, false);
+    const person = { staffId: staff.staffId };
+    const target = { targetUid: clerk.uid, staffId: clerk.staffId };
+    const edi = input("edi", 0, { asOf: "2026-11-25", state: "not_examined" }, person);
+    await assert.rejects(change(clerk, edi), { status: 403 });
+    await assert.rejects(change(clerk, input("deferral", 0, { state: "processing" }, person)), { status: 403 });
+    await change(teacher, input("grant", 0, { confirmed: true }, target));
+    await change(clerk, edi);
+    const correction = input("ediCorrect", 1, { asOf: "2026-11-25", state: "examined" }, person);
+    const retry = await Promise.all([change(clerk, correction), change(clerk, correction)]);
+    assert.deepEqual(retry.map((item) => item.duplicate).sort(), [false, true]);
+    assert.equal((await ref.collection("ediRounds").doc("2026-11-25").get()).data().state, "not_examined");
+    assert.equal((await ref.collection("ediRounds").doc("2026-11-25").collection("corrections").doc("2").get()).data().state, "examined");
+    for (const actor of [staff, clerk, teacher]) {
+      const clientDb = environment.authenticatedContext(actor.uid).firestore();
+      for (const path of ["nhis_records_qa/2026_NS", "nhis_records_qa/2026_NS/history/1", "nhis_grants_qa/nhis-clerk", "nhis_settings_qa/2026"]) {
+        await assertFails(getDoc(doc(clientDb, path)));
+        await assertFails(setDoc(doc(clientDb, path), { synthetic: true }));
+      }
+    }
+    const receipt = db.doc("tb_certificate_submissions_qa/nhis-receipt");
+    const review = db.doc("staff_submission_status_qa/NS_tb-screening-2026");
+    await receipt.set({ environment: "qa", staffId: "NS", subjectStaffId: "NS", submissionId: "nhis-receipt",
+      documentType: "국민건강보험공단 발급 건강검진확인서", schoolYear: 2026, checkupDate: "2026-08-12",
+      reviewState: "confirmed", status: "completed", reviewedBy: teacher.staffId, reviewedAt: timestamp, fileId: "private-fixture" });
+    await review.set({ staffId: "NS", schoolYear: 2026, revision: 1, evidenceSubmissionId: "nhis-receipt" });
+    await review.collection("confirmationHistory").doc("1").set({ action: "confirm", schoolYear: 2026,
+      confirmedBy: teacher.staffId, confirmedAt: timestamp, evidenceSubmissionId: "nhis-receipt",
+      evidenceSnapshot: { fileId: "private-fixture" } });
+    await change(teacher, input("evidence", 2, { submissionId: "nhis-receipt" }, person));
+    const visible = await store.get(clerk, { scope: "evidence", calendarYear: 2026, ...person });
+    assert.deepEqual(visible, { evidenceState: "verified" });
+    await receipt.update({ reviewState: "invalid" });
+    const self = (await store.get(staff, { calendarYear: 2026 })).item;
+    assert.equal(self.evidenceState, "invalid");
+    assert.equal(self.edi.state, "examined");
+    assert.doesNotMatch(JSON.stringify(self), /nhis-receipt|private-fixture/);
+    assert.equal((await store.get(staff, { calendarYear: 2027 })).item, null);
+    await change(teacher, input("revoke", 1, { confirmed: true }, target));
+    await assert.rejects(store.get(clerk, { scope: "management", calendarYear: 2026 }), { status: 403 });
+    await assert.rejects(change(clerk, correction), { status: 403 });
+  } finally {
+    await environment.clearFirestore();
+    await deleteApp(app);
+  }
+});
 before(async () => {
   environment = await initializeTestEnvironment({ projectId: PROJECT_ID, firestore: {
     ...target, rules: await readFile(new URL("../../firestore.rules", import.meta.url), "utf8"),
