@@ -1,6 +1,17 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { filterNhisRoster, nextDeferralState, summarizeNhisRoster } from "./nhisCheckups.js";
+import { filterNhisRoster, nextDeferralState, nhisEntry, summarizeNhisRoster } from "./nhisCheckups.js";
+
+test("deep links do not confer health-teacher or clerk access", () => {
+  const clerk = { clerk: true };
+  const teacher = { health: true };
+  for (const entry of ["admin", "edi", "bogus", null]) assert.equal(nhisEntry({}, entry).mode, "self");
+  assert.equal(nhisEntry(clerk, "admin").adminLayout, false);
+  assert.equal(nhisEntry(teacher, "edi").mode, "self");
+  assert.deepEqual(nhisEntry(clerk, "edi"), { mode: "management", role: "clerk", tab: "edi", adminLayout: false });
+  assert.deepEqual(nhisEntry(teacher, "admin"), { mode: "management", role: "health", tab: "all", adminLayout: true });
+  assert.equal(nhisEntry({ ...teacher, ...clerk }, "edi").role, "clerk");
+});
 
 test("NHIS filters distinguish official non-examination, unanswered and deferral", () => {
   const entries = [

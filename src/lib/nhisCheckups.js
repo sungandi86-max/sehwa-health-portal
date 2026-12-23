@@ -1,4 +1,12 @@
 export const NHIS_PATH = "/firebase-checkups/nhis";
+export const NHIS_ADMIN_PATH = `${NHIS_PATH}?view=admin`;
+export const NHIS_EDI_PATH = `${NHIS_PATH}?view=edi`;
+
+export function nhisEntry(caps, entry) {
+  if (entry === "admin" && caps?.health === true) return { mode: "management", role: "health", tab: "all", adminLayout: true };
+  if (entry === "edi" && caps?.clerk === true) return { mode: "management", role: "clerk", tab: "edi", adminLayout: false };
+  return { mode: "self", role: null, tab: "all", adminLayout: false };
+}
 
 export function nhisPreviewEnabled() {
   if (typeof __FIREBASE_RUNTIME_POLICY__ === "undefined") return false;

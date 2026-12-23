@@ -1,6 +1,7 @@
 import Header from "../../src/components/Header.jsx";
 import { demoDates } from "./nhisDemoDates.js";
 import { NhisWorkspace } from "../../src/pages/FirebaseNhisCheckupsPage.jsx";
+import { NhisCheckupsEntry } from "../../src/pages/FirebaseCheckupsPage.jsx";
 import Home from "../../src/pages/HomePage.jsx";
 import HealthPanel from "../../src/components/HealthScreeningTypeAdminPanel.jsx";
 import MyStatus from "../../src/pages/MySubmissionStatusPage.jsx";
@@ -52,12 +53,14 @@ function NhisFixture() {
   <a href={link('staff',phase)}>교직원</a><a href={link('health',phase)}>보건교사</a><a href={link('clerk',phase)}>행정실</a>
   <a href={link(role,'spring')}>연초 조사</a><a href={link(role,'autumn')}>연말 조사</a>
   {role==='clerk'&&phase==='autumn'&&<a href="/fixture-api/nhis-sample.pdf" download>합성 EDI PDF 다운로드</a>}
- </nav><NhisWorkspace initialYear={2026} initialMode={role==='staff'?'self':'management'} request={nhisFixtureRequest}/></>;
+ </nav>{params.has('links') ? <NhisCheckupsEntry uid={role} request={nhisFixtureRequest} /> :
+  <NhisWorkspace initialYear={2026} entry={params.get('view') || (role==='health'?'admin':role==='clerk'?'edi':null)} request={nhisFixtureRequest}/>}</>;
 }
 createRoot(document.getElementById('root')).render(<BrowserRouter><Header/><Routes>
  <Route path="/" element={<Home config={{appName:"합성 온라인 보건실",subtitle:"합성 테스트"}}/>}/>
  <Route path="/my-submission-status" element={<MyStatus/>}/>
  <Route path="/fixture/nhis" element={<NhisFixture/>}/>
+ <Route path="/firebase-checkups/nhis" element={<NhisFixture/>}/>
  <Route path="/fixture/tb-panel" element={<AdminGate>{()=> <HealthPanel initialSchoolYear={2026} reviewContext={{staffId:"S0",submissionId:"tb-exact",schoolYear:2026,screeningType:"공단 확인서"}}/>}</AdminGate>}/>
  <Route path="/firebase-admin/trainings" element={<TrainingAdmin/>}/>
  <Route path="/firebase-admin/submissions" element={<Submissions/>}/>

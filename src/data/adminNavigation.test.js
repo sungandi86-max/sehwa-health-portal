@@ -1,20 +1,23 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { ADMIN_HOME, ADMIN_NAV_GROUPS, getActiveAdminNavigation, getAdminBreadcrumbs } from "./adminNavigation.js";
+import { ADMIN_HOME, ADMIN_NAV_GROUPS, getAdminNavGroups, getActiveAdminNavigation, getAdminBreadcrumbs } from "./adminNavigation.js";
 
 const location = (pathname, search = "", hash = "") => ({ pathname, search, hash });
 
 test("admin navigation preserves the dashboard and five workflow groups", () => {
   assert.equal(ADMIN_HOME.to, "/firebase-dashboard");
   assert.deepEqual(ADMIN_NAV_GROUPS.map(({ label }) => label), ["제출·검토", "검진·검사", "교육·연수", "계정·권한", "감염병"]);
-  assert.equal(ADMIN_NAV_GROUPS.flatMap(({ items }) => items).filter(({ to }) => to).length, 18);
+  assert.equal(ADMIN_NAV_GROUPS.flatMap(({ items }) => items).filter(({ to }) => to).length, 20);
 });
 
-test("planned checkup integration is visible as a non-interactive status", () => {
-  const planned = ADMIN_NAV_GROUPS.flatMap(({ items }) => items).find(({ id }) => id === "checkup-helper");
-  assert.equal(planned.to, null);
-  assert.equal(planned.planned, true);
-  assert.equal(planned.statusLabel, "연동 예정");
+test("screening group distinguishes TB workflow, mixed receipts, NHIS and the existing live schedule", () => {
+  const group = getAdminNavGroups(true).find(({ id }) => id === "screening");
+  assert.deepEqual(group.items.map(({ label }) => label), ["결핵검진 유형·경로 확인", "결핵검진 완료 현황", "검진 확인자료 접수", "공단 건강검진 관리", "별도검사 운영 도우미"]);
+  assert.equal(group.items[2].to, "/firebase-admin/submissions?tab=staff");
+  assert.equal(group.items[4].to, "/firebase-checkups/live?view=admin");
+  assert.equal(getAdminNavGroups(false).find(({ id }) => id === "screening").items.some(({ id }) => id === "nhis-management"), false);
+  assert.equal(getActiveAdminNavigation(location("/firebase-checkups/nhis", "?view=admin")).itemId, "nhis-management");
+  assert.equal(getActiveAdminNavigation(location("/firebase-checkups/nhis", "?view=edi")).itemId, null);
 });
 
 test("specific query and hash destinations win over their parent screen", () => {

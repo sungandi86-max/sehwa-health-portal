@@ -20,8 +20,8 @@ export const ADMIN_STATUS_VIEWS = Object.freeze({
     taskId: TB_SCREENING_TASK_ID,
   },
   "screening-types": {
-    title: "건강검진 유형·경로 확인",
-    description: "교직원의 연도별 건강검진 유형과 확인 근거를 관리합니다.",
+    title: "결핵검진 유형·경로 확인",
+    description: "교직원의 연도별 결핵검진 경로와 확인 근거를 관리합니다.",
     mode: "screening",
   },
   "research-check": {

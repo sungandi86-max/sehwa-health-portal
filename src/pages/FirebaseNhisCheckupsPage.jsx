@@ -1,10 +1,11 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Clipboard, Download, Search } from "lucide-react";
-import { Navigate } from "react-router-dom";
+import { Navigate, useSearchParams } from "react-router-dom";
+import { AdminWorkspaceLayout } from "../components/AdminWorkspaceLayout.jsx";
 import FirebaseStaffSubmissionAccessGate from "../components/FirebaseStaffSubmissionAccessGate.jsx";
 import NhisEdiImport, { NhisEdiComparison } from "../components/NhisEdiImport.jsx";
 import { PortalBackToHome, PortalPageHeader, PortalPageLayout } from "../components/PortalSubpageLayout.jsx";
-import { filterNhisRoster, nextDeferralState, nhisCalendarYear, nhisPreviewEnabled, requestNhis, summarizeNhisRoster } from "../lib/nhisCheckups.js";
+import { filterNhisRoster, nextDeferralState, nhisCalendarYear, nhisEntry, nhisPreviewEnabled, requestNhis, summarizeNhisRoster } from "../lib/nhisCheckups.js";
 
 const ediLabels = { unknown: "미확인", not_examined: "미수검", examined: "수검 완료", not_eligible: "비대상" };
 const eligibilityLabels = { eligible: "대상자", not_eligible: "비대상자", unsure: "잘 모르겠음" };
@@ -442,9 +443,10 @@ function Management({ data, capabilities: cap, staffPreview, year, request, busy
   </>;
 }
 
-export function NhisWorkspace({ initialYear = nhisCalendarYear(), initialMode = "self", request = requestNhis }) {
+export function NhisWorkspace({ initialYear = nhisCalendarYear(), entry, displayName, request = requestNhis }) {
   const [year, setYear] = useState(initialYear);
-  const [mode, setMode] = useState(initialMode);
+  const [mode, setMode] = useState("self");
+  const initialized = useRef(false);
   const [workRole, setWorkRole] = useState(null);
   const [tab, setTab] = useState("all");
   const [data, setData] = useState(null);
@@ -460,11 +462,24 @@ export function NhisWorkspace({ initialYear = nhisCalendarYear(), initialMode = 
     request({ calendarYear: year }, undefined, controller.signal).then((result) => {
       if (!controller.signal.aborted) {
         setData(result);
-        if (!result.capabilities.management) setMode("self");
+        if (!initialized.current) {
+          const initial = nhisEntry(result.capabilities, entry);
+          setMode(initial.mode);
+          setWorkRole(initial.role);
+          setTab(initial.tab);
+          initialized.current = true;
+        }
       }
     }).catch((error) => { if (!controller.signal.aborted) notify(error.message, true); });
     return () => controller.abort();
-  }, [request, year, version]);
+  }, [request, year, version, entry]);
+  useEffect(() => {
+    if (!caps) return;
+    if (!caps.management || (workRole === "clerk" && !caps.clerk) ||
+        (["health", "preview"].includes(workRole) && !caps.health)) {
+      setMode("self"); setWorkRole(null); setTab("all");
+    }
+  }, [caps, workRole]);
   const command = (action, values, target) => request({}, { calendarYear: year, action, values, ...target, requestId: crypto.randomUUID() });
   const reload = () => { setData(null); setVersion((current) => current + 1); };
   async function save(action, values, target) {
@@ -491,9 +506,7 @@ export function NhisWorkspace({ initialYear = nhisCalendarYear(), initialMode = 
     notify(`저장 ${count}건 · 실패 ${failed.length}건 · 미실행 ${notRun}건 · 선택한 처리 단계와 불일치 ${excluded}건${failed.length ? ` — ${failed.join(" / ")}` : ""}`, failed.length > 0);
     reload(); setBusy(false);
   }
-  return <PortalPageLayout>
-    <PortalBackToHome />
-    <PortalPageHeader label="검진·검사 안내" title="교직원 공단 건강검진" />
+  const content = <>
     <div className="flex flex-wrap items-end gap-2">
       <Select label="검진 연도" options={Object.fromEntries([initialYear + 1, initialYear, initialYear - 1, initialYear - 2].map((n) => [n, `${n}년`]))}
         placeholder={null} value={year} disabled={busy} onChange={(e) => { setYear(Number(e.target.value)); setData(null); setNotice(null); }} />
@@ -516,12 +529,22 @@ export function NhisWorkspace({ initialYear = nhisCalendarYear(), initialMode = 
     {caps?.management && mode === "management" &&
       <Management key={`${year}-${version}-${role}`} data={data} capabilities={{ health: role === "health", clerk: role === "clerk" && caps.clerk }}
         staffPreview={role === "preview"} year={year} request={request} busy={busy} setBusy={setBusy} save={save} saveBatch={saveBatch} notify={notify} tab={tab} setTab={setTab} />}
+  </>;
+  if (nhisEntry(caps, entry).adminLayout) {
+    return <AdminWorkspaceLayout label="관리자" title="공단 건강검진 관리" displayName={displayName}>{content}</AdminWorkspaceLayout>;
+  }
+  return <PortalPageLayout>
+    <PortalBackToHome />
+    <PortalPageHeader label="검진·검사 안내" title="교직원 공단 건강검진" />
+    {content}
   </PortalPageLayout>;
 }
 
 export default function FirebaseNhisCheckupsPage() {
+  const [params] = useSearchParams();
+  const entry = params.get("view");
   if (!nhisPreviewEnabled()) return <Navigate to="/firebase-checkups" replace />;
   return <FirebaseStaffSubmissionAccessGate readOnly accessTitle="교직원 공단 건강검진">
-    {() => <NhisWorkspace />}
+    {({ user, displayName }) => <NhisWorkspace key={`${user.uid}:${entry}`} entry={entry} displayName={displayName} />}
   </FirebaseStaffSubmissionAccessGate>;
 }

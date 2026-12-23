@@ -18,7 +18,7 @@ test("administrator shell derives breadcrumbs and active groups from the current
   const source = readSource("./components/AdminWorkspaceLayout.jsx");
   assert.match(source, /getActiveAdminNavigation\(location\)/);
   assert.match(source, /getAdminBreadcrumbs\(location\)/);
-  assert.match(source, /groups=\{ADMIN_NAV_GROUPS\}/);
+  assert.match(source, /groups=\{getAdminNavGroups\(/);
   assert.match(source, /homeItem=\{ADMIN_HOME\}/);
 });
 

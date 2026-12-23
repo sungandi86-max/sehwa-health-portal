@@ -1,4 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
+import { useSearchParams } from "react-router-dom";
+import { AdminWorkspaceLayout } from "../components/AdminWorkspaceLayout.jsx";
 import FirebaseStaffSubmissionAccessGate from "../components/FirebaseStaffSubmissionAccessGate.jsx";
 import HealthCheckLiveView from "../components/HealthCheckLiveView.jsx";
 import {
@@ -12,6 +14,7 @@ import {
   subscribeHealthCheckClasses,
   subscribeHealthCheckSessions,
 } from "../lib/healthCheckPublicScheduleClient.js";
+import { isAdmin, isHealthTeacher } from "../lib/userProfile.js";
 
 function toLoadError(error) {
   if (error instanceof HealthCheckScheduleConfigurationError) return { status: "configuration", message: error.message };
@@ -93,9 +96,15 @@ function LiveScheduleController() {
 }
 
 export default function FirebaseHealthCheckLivePage() {
+  const [params] = useSearchParams();
   return (
     <FirebaseStaffSubmissionAccessGate readOnly accessTitle="별도검사 일정·진행 현황">
-      {({ displayName }) => (
+      {({ displayName, assignment }) => params.get("view") === "admin" &&
+        assignment?.active === true && (isHealthTeacher(assignment) || isAdmin(assignment)) ? (
+          <AdminWorkspaceLayout label="관리자" title="별도검사 운영 도우미" displayName={displayName}>
+            <LiveScheduleController />
+          </AdminWorkspaceLayout>
+        ) : (
         <PortalPageLayout>
           <PortalBackToHome />
           <PortalPageHeader

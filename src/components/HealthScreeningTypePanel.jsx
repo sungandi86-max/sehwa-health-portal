@@ -29,14 +29,14 @@ export default function HealthScreeningTypePanel({ schoolYear = CURRENT_SCHOOL_Y
     setSaving(true); setError(""); setNotice("");
     try {
       const data = await saveHealthScreeningType({ schoolYear, screeningType: choice, expectedRevision: item?.revision || 0 });
-      setItem(data.item); setNotice("올해 건강검진 유형의 본인확인을 저장했습니다."); onChange?.(data.item);
+      setItem(data.item); setNotice("올해 결핵검진 유형의 본인확인을 저장했습니다."); onChange?.(data.item);
     } catch (cause) { setError(cause.message); setConflict(cause.status === 409); }
     finally { setSaving(false); }
   }
   return <section className="bogunon-panel p-4 text-sm text-[#102047]" aria-labelledby={`${id}-title`}>
-    <h3 id={`${id}-title`} className="text-base font-semibold">올해 건강검진 유형을 확인해주세요</h3>
+    <h3 id={`${id}-title`} className="text-base font-semibold">올해 결핵검진 유형을 확인해 주세요</h3>
     <p className="mt-1 text-xs text-[#627083]">{schoolYear}년 · 검진 유형 확인이며 검진 완료 여부와는 별도입니다.</p>
-    {loading ? <p className="mt-3" role="status">건강검진 유형을 불러오는 중입니다.</p> : <>
+    {loading ? <p className="mt-3" role="status">결핵검진 유형을 불러오는 중입니다.</p> : <>
       {item && <p className="mt-3">검진 유형: <strong>{screeningTypeLabel(item.screeningType)}</strong><span className="ml-3">확인 상태: {screeningConfirmationLabel(item)}</span>{["admin", "legacy_firestore_backfill"].includes(item.source) && <span className="ml-3 text-xs text-[#627083]">{screeningSourceLabel(item)}</span>}</p>}
       {item && <p className="mt-1 text-xs text-[#627083]">확인 근거: {screeningConfirmationBasisLabel(item)}</p>}
       {item && <p className="mt-1 text-xs text-[#627083]">본인확인일: {screeningSelfConfirmationDateLabel(item)}</p>}

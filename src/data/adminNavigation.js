@@ -1,3 +1,5 @@
+import { NHIS_ADMIN_PATH } from "../lib/nhisCheckups.js";
+
 const item = (id, label, to, options = {}) => ({ id, label, to, ...options });
 
 export const ADMIN_HOME = item("dashboard", "관리자 홈", "/firebase-dashboard");
@@ -23,7 +25,7 @@ export const ADMIN_NAV_GROUPS = [
     id: "screening",
     label: "검진·검사",
     items: [
-      item("screening-types", "건강검진 유형·경로 확인", "/firebase-admin/staff-submission-status?view=screening-types", {
+      item("screening-types", "결핵검진 유형·경로 확인", "/firebase-admin/staff-submission-status?view=screening-types", {
         aliases: ["/firebase-admin/staff-submission-status#annual-screening-type"],
       }),
       item("tb-completion", "결핵검진 완료 현황", "/firebase-admin/staff-submission-status?view=tb-completion&task=tb-screening-2026", {
@@ -31,7 +33,8 @@ export const ADMIN_NAV_GROUPS = [
         aliases: ["/firebase-admin/staff-submission-status?task=tb-screening-2026"],
       }),
       item("screening-evidence", "검진 확인자료 접수", "/firebase-admin/submissions?tab=staff"),
-      item("checkup-helper", "별도검사 운영 도우미", null, { planned: true, statusLabel: "연동 예정" }),
+      item("nhis-management", "공단 건강검진 관리", NHIS_ADMIN_PATH),
+      item("checkup-helper", "별도검사 운영 도우미", "/firebase-checkups/live?view=admin"),
     ],
   },
   {
@@ -80,6 +83,12 @@ export const ADMIN_NAV_GROUPS = [
     ],
   },
 ];
+
+export function getAdminNavGroups(showNhis) {
+  if (showNhis) return ADMIN_NAV_GROUPS;
+  return ADMIN_NAV_GROUPS.map((group) => group.id !== "screening" ? group :
+    { ...group, items: group.items.filter((entry) => entry.id !== "nhis-management") });
+}
 
 function parseDestination(to) {
   const url = new URL(to, "https://navigation.invalid");
