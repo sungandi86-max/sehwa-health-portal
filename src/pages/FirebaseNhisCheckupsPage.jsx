@@ -76,10 +76,10 @@ function Input({ label, ...props }) {
   return <label className="min-w-0 space-y-1 text-sm font-medium"><span>{label}</span><input aria-label={label} className={field} {...props} /></label>;
 }
 
-function Choices({ label, name, options, value, change }) {
-  return <fieldset className="min-w-0 space-y-1">
+function Choices({ label, name, options, value, change, cards = false }) {
+  return <fieldset className={cards ? "min-w-0 space-y-2" : "min-w-0 space-y-1"}>
     <legend className="text-sm font-semibold">{label}</legend>
-    {Object.entries(options).map(([key, text]) => <label key={key} className="flex min-h-11 items-center gap-2 text-sm">
+    {Object.entries(options).map(([key, text]) => <label key={key} className={`flex min-h-11 items-center gap-2 text-sm ${cards ? `cursor-pointer rounded-lg border px-3 py-2 focus-within:ring-2 focus-within:ring-[#0D4EA6] ${key === value ? "border-[#0D4EA6] bg-[#EEF4FF] font-semibold" : "border-[#CBDDDC] bg-white"}` : ""}`}>
       <input type="radio" name={name} value={key} checked={value === key} onChange={() => change(key)} required />{text}
     </label>)}
   </fieldset>;
@@ -107,6 +107,40 @@ function Status({ item, year }) {
       <dd className="break-keep text-sm font-semibold">{value}</dd></div>)}</dl>;
 }
 
+function SelfStatus({ item, year }) {
+  const edi = item?.ediState || "unknown";
+  const official = ediLabels[edi] || ediLabels.unknown;
+  const tone = { examined: "green", not_examined: "orange" }[edi] || "gray";
+  const target = edi === "not_eligible" ? "비대상자 (공단 확인)" : ["examined", "not_examined"].includes(edi)
+    ? "대상자 (공단 확인)" : eligibilityLabels[item?.survey?.eligibility] || "미확인";
+  const response = item?.yearEnd?.source === "staff_recorded" ? "유예 신청 희망 (담당자 등록)"
+    : yearEndLabels[item?.yearEnd?.choice] || "미응답";
+  const metrics = {
+    "대상 여부": target,
+    "공단 수검 여부": <span className={`inline-block rounded px-2 py-0.5 ${statusClasses[tone]}`}>{official}</span>,
+    "연말 응답": response,
+    "공단 확인 기준일": item?.edi?.asOf || "미확인",
+  };
+  const details = [
+    !hasNhisEarlySurvey(year) ? `${year}년 연초 조사 미실시` : planLabels[item?.survey?.plan] && `검진 계획: ${planLabels[item.survey.plan]}`,
+    plannedTime(item) !== "미등록" && `검진 예정: ${plannedTime(item)}`,
+    evidenceLabels[item?.evidenceState] && item.evidenceState !== "unlinked" && `확인서: ${evidenceLabels[item.evidenceState]}`,
+    deferralLabels[item?.deferral?.state] && `유예 신청 처리 결과: ${deferralLabels[item.deferral.state]}${item.deferral.processedDate ? ` (${item.deferral.processedDate})` : ""}`,
+  ].filter(Boolean);
+  return <section className={panel}>
+    <h2 className="font-semibold">나의 공단검진 현황</h2>
+    <dl className="grid grid-cols-2 gap-x-4 gap-y-3 md:grid-cols-4">
+      {Object.entries(metrics).map(([label, value]) => <div key={label} className="min-w-0">
+        <dt className="text-sm text-[#43556D]">{label}</dt>
+        <dd className="mt-1 break-words text-sm font-semibold">{value}</dd>
+      </div>)}
+    </dl>
+    {details.length > 0 && <ul className="space-y-1 border-t border-[#DDEAE7] pt-3 text-sm text-[#43556D]">
+      {details.map((detail) => <li key={detail}>{detail}</li>)}
+    </ul>}
+  </section>;
+}
+
 function SelfPanel({ data, year, save, busy }) {
   const { item, capabilities, window, today } = data;
   const [plan, setPlan] = useState(item?.survey?.plan || "");
@@ -117,7 +151,7 @@ function SelfPanel({ data, year, save, busy }) {
     event.preventDefault();
     save(action, values(new FormData(event.currentTarget)), { expectedRevision: item?.revision || 0 });
   };
-  const survey = !hasNhisEarlySurvey(year) ? <p className="text-sm text-[#43556D]">{year}년 연초 조사 미실시</p> : <section className={panel}>
+  const survey = hasNhisEarlySurvey(year) && <section className={panel}>
       <h2 className="font-semibold">연초 공단검진 계획</h2>
       <p className="text-xs text-[#43556D]">{window?.survey ? `${window.survey.start} ~ ${window.survey.end}` : "조사 기간 미설정"}</p>
       {capabilities.survey ? <form className="space-y-3" onSubmit={(event) => submit(event, "survey", (f) => ({
@@ -142,20 +176,17 @@ function SelfPanel({ data, year, save, busy }) {
       {capabilities.yearEnd ? <form onSubmit={(event) => submit(event, "yearEnd", (f) => ({
         choice, plannedDate: f.get("plannedDate") || null,
       }))}>
-        <fieldset disabled={busy} className="grid gap-3 sm:grid-cols-2">
-          <Choices label="연말 응답" name="choice" options={yearEndLabels} value={choice} change={setChoice} />
+        <fieldset disabled={busy} className="grid min-w-0 gap-3">
+          <Choices label="연말 응답" name="choice" options={yearEndLabels} value={choice} change={setChoice} cards />
           {choice === "planned" && <Input label="검진 예정일" name="plannedDate" {...dates} defaultValue={item?.yearEnd?.plannedDate || ""} required />}
-          <button className={primary}>연말 응답 저장</button>
+          {choice === "defer_requested" && <p className="text-sm text-[#43556D]">유예 희망 응답은 공단 신청이 아닙니다. 실제 처리 결과는 이 화면에서 확인할 수 있습니다.</p>}
+          <button className={`${primary} h-11 w-full self-start sm:w-auto sm:justify-self-end`} disabled={!choice || busy}>연말 응답 저장</button>
         </fieldset>
       </form> : <p className="text-sm text-[#43556D]">{periodReason(window?.yearEnd, today, item?.deferral ? "유예 신청 처리가 시작되어 응답을 변경할 수 없습니다." : "공단 미수검으로 확인된 교직원만 응답할 수 있습니다.")}</p>}
-      <p className="text-xs text-[#43556D]">유예 희망 응답은 공단 신청이 아닙니다. 실제 처리 결과는 이 화면에서 확인합니다.</p>
+      {!capabilities.yearEnd && item?.yearEnd?.choice === "defer_requested" && <p className="text-sm text-[#43556D]">유예 희망 응답은 공단 신청이 아닙니다. 실제 처리 결과는 이 화면에서 확인할 수 있습니다.</p>}
     </section>;
   return <>
-    <section className={panel}><h2 className="font-semibold">나의 공단검진 현황</h2>
-      <p className="text-sm font-semibold">대상 여부: {item?.ediState === "not_eligible" ? "비대상자 (공단 확인)" : ["examined", "not_examined"].includes(item?.ediState) ? "대상자 (공단 확인)" : eligibilityLabels[item?.survey?.eligibility] || "미확인"} · {capabilities.survey ? "연초 검진 계획 응답 가능" : capabilities.yearEnd ? "연말 조사 응답 가능" : "현재 응답할 조사 없음"}</p>
-      <Status item={item} year={year} />
-      <p className="text-xs text-[#43556D]">예정: {plannedTime(item)} · 공단 확인 기준일: {item?.edi?.asOf || "없음"}</p>
-    </section>
+    <SelfStatus item={item} year={year} />
     {capabilities.yearEnd ? <>{yearEnd}{survey}</> : <>{survey}{yearEnd}</>}
   </>;
 }
@@ -545,7 +576,7 @@ export function NhisWorkspace({ initialYear = nhisCalendarYear(), entry, display
     notify(`저장 ${count}건 · 실패 ${failed.length}건 · 미실행 ${notRun}건 · 선택한 처리 단계와 불일치 ${excluded}건${failed.length ? ` — ${failed.join(" / ")}` : ""}`, failed.length > 0);
     reload(); setBusy(false);
   }
-  const content = <>
+  const content = <div className={mode === "self" ? "mx-auto w-full max-w-3xl space-y-3" : "contents"}>
     <div className="flex flex-wrap items-end gap-2">
       <Select label="검진 연도" options={Object.fromEntries([initialYear + 1, initialYear, initialYear - 1, initialYear - 2].map((n) => [n, `${n}년`]))}
         placeholder={null} value={year} disabled={busy} onChange={(e) => { setYear(Number(e.target.value)); setData(null); setNotice(null); }} />
@@ -568,7 +599,7 @@ export function NhisWorkspace({ initialYear = nhisCalendarYear(), entry, display
     {caps?.management && mode === "management" &&
       <Management key={`${year}-${version}-${role}`} data={data} capabilities={{ health: role === "health", clerk: role === "clerk" && caps.clerk }}
         staffPreview={role === "preview"} year={year} request={request} busy={busy} setBusy={setBusy} save={save} saveBatch={saveBatch} notify={notify} tab={tab} setTab={setTab} />}
-  </>;
+  </div>;
   if (nhisEntry(caps, entry).adminLayout) {
     return <AdminWorkspaceLayout label="관리자" title="공단 건강검진 관리" displayName={displayName}>{content}</AdminWorkspaceLayout>;
   }
