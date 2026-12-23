@@ -58,24 +58,37 @@ function subscribeLiveCheckups(observer) {
   return () => { stopped = true; unsubscribe?.(); };
 }
 
-export function StudentCheckupGroup({ checkups, onNotice, today, subscribe = subscribeLiveCheckups }) {
+export function StudentCheckupGroup({ publicWindowOpen = false, today, subscribe = subscribeLiveCheckups }) {
   const [liveActive, setLiveActive] = useState(false);
   useEffect(() => subscribe({
     onData: (sessions, meta) => setLiveActive(!meta.fromCache && sessions.some((session) =>
       session.status === "inProgress" || (session.status === "scheduled" && session.examDate === today))),
     onError: () => setLiveActive(false),
   }), [subscribe, today]);
+  if (!liveActive && !publicWindowOpen) return null;
   return <section className="grid gap-2" aria-label="학생 검진·별도검사">
     <h2 className="text-base font-semibold">학생 검진·별도검사</h2>
-    {checkups.map((checkup) => <CheckupDisclosure key={checkup.id}
-      title={checkup.title} active={hasOpenCheckupWindow(checkup, today)}>
-      {renderCheckup(checkup, onNotice, true)}
-    </CheckupDisclosure>)}
-    <CheckupDisclosure title="별도검사 일정·진행 현황" active={liveActive}>
+    <CheckupDisclosure title="별도검사 일정·진행 현황" active>
       <p className="mb-2 text-sm text-[#627083]">소변검사·결핵검진의 학급별 예정 시간과 현재 진행 순서를 확인합니다. 학생 개인별 검사 정보는 표시하지 않습니다.</p>
       <PortalAction href="/firebase-checkups/live">일정·진행 현황 보기</PortalAction>
     </CheckupDisclosure>
   </section>;
+}
+
+export function CheckupGuidance({ checkups, onNotice }) {
+  const visible = checkups.filter((checkup) => !isStudentCheckup(checkup) && !isLiveCheckupNotice(checkup));
+  if (!visible.length) return null;
+  return <section className="grid gap-3">
+    {visible.map((checkup) => /교직원/.test(`${checkup.title} ${checkup.target || ""}`) && /결핵검진/.test(checkup.title)
+      ? <CheckupDisclosure key={checkup.id} title={checkup.title} active={false}>
+          {renderCheckup(checkup, onNotice, true)}
+        </CheckupDisclosure>
+      : renderCheckup(checkup, onNotice))}
+  </section>;
+}
+
+function isLiveCheckupNotice(checkup) {
+  return /^별도검사\s*일정\s*·\s*진행\s*현황$/.test(checkup.title);
 }
 
 export default function FirebaseCheckupsPage() {
@@ -83,8 +96,7 @@ export default function FirebaseCheckupsPage() {
   const [loadState, setLoadState] = useState({ status: "loading", message: "" });
   const [notice, setNotice] = useState(null);
   const today = new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Seoul" }).format();
-  const studentCheckups = checkups.filter(isStudentCheckup);
-  const otherCheckups = checkups.filter((checkup) => !isStudentCheckup(checkup));
+  const publicWindowOpen = checkups.some((checkup) => isLiveCheckupNotice(checkup) && hasOpenCheckupWindow(checkup, today));
 
   useEffect(() => {
     let shouldIgnore = false;
@@ -136,7 +148,7 @@ export default function FirebaseCheckupsPage() {
             )}
           />
           {nhisPreviewEnabled() && <NhisCheckupsEntry uid={user.uid} />}
-          <StudentCheckupGroup checkups={studentCheckups} onNotice={setNotice} today={today} />
+          <StudentCheckupGroup publicWindowOpen={publicWindowOpen} today={today} />
           {loadState.status !== "success" && (
             <FirebaseContentState
               status={loadState.status}
@@ -145,11 +157,7 @@ export default function FirebaseCheckupsPage() {
             />
           )}
 
-          {loadState.status === "success" && (
-            <section className="grid gap-3 md:grid-cols-2">
-              {otherCheckups.map((checkup) => renderCheckup(checkup, setNotice))}
-            </section>
-          )}
+          {loadState.status === "success" && <CheckupGuidance checkups={checkups} onNotice={setNotice} />}
 
           {notice && (
             <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#102047]/40 p-4">

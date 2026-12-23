@@ -1,7 +1,7 @@
 import Header from "../../src/components/Header.jsx";
 import { demoDates } from "./nhisDemoDates.js";
 import { NhisWorkspace } from "../../src/pages/FirebaseNhisCheckupsPage.jsx";
-import { NhisCheckupsEntry, StudentCheckupGroup } from "../../src/pages/FirebaseCheckupsPage.jsx";
+import { CheckupGuidance, NhisCheckupsEntry, StudentCheckupGroup } from "../../src/pages/FirebaseCheckupsPage.jsx";
 import Home from "../../src/pages/HomePage.jsx";
 import HealthPanel from "../../src/components/HealthScreeningTypeAdminPanel.jsx";
 import MyStatus, { NhisStatusCard } from "../../src/pages/MySubmissionStatusPage.jsx";
@@ -45,11 +45,17 @@ const nhisFixtureRequest=async(query,body,signal)=>{
  return data;
 };
 const fixtureCheckups = [
- {id:'health',title:'학생 건강검진',details:[],startAt:'2026-12-20',endAt:'2026-12-22',linkUrl:'https://example.test/health'},
- {id:'urine',title:'학생 소변검사',details:[],linkUrl:'https://example.test/urine'},
+ {id:'health',title:'1학년 건강검진 안내',details:[],startAt:'2026-12-20',endAt:'2026-12-22',linkUrl:'https://example.test/health'},
+ {id:'tb',title:'2·3학년 결핵검진 안내',details:[]},
+ {id:'urine',title:'2·3학년 소변검사 안내',details:[]},
+ {id:'staff-tb',title:'교직원 결핵검진 안내',details:[],linkLabel:'결핵검진 자료 보기',linkUrl:'https://example.test/tb'},
 ];
 function subscribeFixtureChecks({onData}) {
  onData([], {fromCache:false});
+ return () => {};
+}
+function subscribeActiveFixtureChecks({onData}) {
+ onData([{status:'inProgress',examDate:demoDates.autumn}], {fromCache:false});
  return () => {};
 }
 function NhisFixture() {
@@ -65,7 +71,9 @@ function NhisFixture() {
   {role==='clerk'&&phase==='autumn'&&<a href="/fixture-api/nhis-sample.pdf" download>합성 EDI PDF 다운로드</a>}
  </nav>{params.has('links') ? <main className="mx-auto max-w-3xl space-y-3 px-3">
   <NhisCheckupsEntry uid={role} year={phase==='next'?2027:2026} request={nhisFixtureRequest} />
-  <StudentCheckupGroup checkups={fixtureCheckups} today={demoDates[phase]} subscribe={subscribeFixtureChecks}/>
+  <StudentCheckupGroup today={demoDates[phase]} publicWindowOpen={params.has('published')}
+    subscribe={params.has('live') ? subscribeActiveFixtureChecks : subscribeFixtureChecks}/>
+  <CheckupGuidance checkups={fixtureCheckups}/>
  </main> : params.has('status') ? <main className="mx-auto max-w-3xl px-3">
   <NhisStatusCard uid={role} year={phase==='next'?2027:2026} request={nhisFixtureRequest} />
  </main> :
