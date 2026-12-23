@@ -30,7 +30,7 @@ const primary = "min-h-11 rounded-lg bg-[#0D4EA6] px-4 text-sm font-semibold tex
 const panel = "min-w-0 space-y-3 rounded-lg border border-[#DDEAE7] bg-white p-4";
 const officialStats = { eligible: ["검진 대상자", "eligible"], examined: ["수검 완료", "examined"],
   notExamined: ["미수검", "not_examined"], unknown: ["대상·수검 여부 미확인", "unknown"] };
-const responseStats = { planned: ["검진 예정", "planned"], unanswered: ["미응답", "unanswered"], deferred: ["유예 신청 희망", "defer_requested"] };
+const responseStats = { planned: ["검진 예정", "planned"], unanswered: ["연초 조사 미응답", "unanswered"], deferred: ["유예 신청 희망", "defer_requested"] };
 const exportRanges = { all: "전체 유예 희망자", pending: "처리 대기·진행", completed: "처리 완료", selected: "선택한 교직원" };
 const statusClasses = { green: "bg-[#EAF7EF] text-[#166534]", orange: "bg-[#FFF2E3] text-[#92400E]",
   blue: "bg-[#EEF4FF] text-[#174B93]", gray: "bg-[#F2F4F7] text-[#475569]" };
@@ -64,7 +64,8 @@ function RosterStats({ summary, active, select, earlySurvey }) {
   return <div className="space-y-3">
     <h2 className="font-semibold">전체 교직원 현황</h2>
     {group(officialStats, "공단검진 공식 확인", true)}
-    {group(earlySurvey ? responseStats : { planned: responseStats.planned, deferred: responseStats.deferred }, "교직원 응답·신청", false)}
+    {earlySurvey && group({ unanswered: responseStats.unanswered }, "연초 검진 계획 조사", false)}
+    {group({ deferred: responseStats.deferred }, "유예 희망 접수", false)}
     {!earlySurvey && <p className="text-sm text-[#43556D]">연초 조사 미실시</p>}
     <p className="text-sm text-[#43556D]">최종 EDI 기준일: {summary.asOf || "미확인"} · 갱신: {localTime(summary.updatedAt)}
       {summary.rate !== null && ` · 공식 수검률: ${summary.rate}%`}</p>
@@ -82,10 +83,10 @@ function Input({ label, ...props }) {
   return <label className="min-w-0 space-y-1 text-sm font-medium"><span>{label}</span><input aria-label={label} className={field} {...props} /></label>;
 }
 
-function Choices({ label, name, options, value, change, cards = false }) {
-  return <fieldset className={cards ? "min-w-0 space-y-2" : "min-w-0 space-y-1"}>
+function Choices({ label, name, options, value, change }) {
+  return <fieldset className="min-w-0 space-y-1">
     <legend className="text-sm font-semibold">{label}</legend>
-    {Object.entries(options).map(([key, text]) => <label key={key} className={`flex min-h-11 items-center gap-2 text-sm ${cards ? `cursor-pointer rounded-lg border px-3 py-2 focus-within:ring-2 focus-within:ring-[#0D4EA6] ${key === value ? "border-[#0D4EA6] bg-[#EEF4FF] font-semibold" : "border-[#CBDDDC] bg-white"}` : ""}`}>
+    {Object.entries(options).map(([key, text]) => <label key={key} className="flex min-h-11 items-center gap-2 text-sm">
       <input type="radio" name={name} value={key} checked={value === key} onChange={() => change(key)} required />{text}
     </label>)}
   </fieldset>;
@@ -103,7 +104,7 @@ function Status({ item, year }) {
     "검진 계획": !hasNhisEarlySurvey(year) ? "미실시" : item?.survey?.eligibility === "not_eligible" ? "비대상" : planLabels[item?.survey?.plan] || "미응답",
     "확인서 제출·확인 상태": evidenceLabels[item?.evidenceState || "unlinked"],
     "공단 수검 여부": ediLabels[item?.ediState || "unknown"],
-    "검진 예정일·유예 신청": item?.yearEnd?.source === "staff_recorded" ? "유예 신청 희망 (담당자 등록)" : yearEndLabels[item?.yearEnd?.choice] || "미응답",
+    "유예 접수·기존 응답": item?.yearEnd?.source === "staff_recorded" ? "유예 신청 희망 (담당자 등록)" : yearEndLabels[item?.yearEnd?.choice] || "기록 없음",
     "유예 신청 처리 결과": item?.deferral?.processedDate
       ? `${deferralLabels[item.deferral.state]} (${item.deferral.processedDate})`
       : deferralLabels[item?.deferral?.state] || "처리 기록 없음",
@@ -124,7 +125,7 @@ function SelfStatus({ item, year }) {
   const metrics = {
     "대상 여부": target,
     "공단 수검 여부": <span className={`inline-block rounded px-2 py-0.5 ${statusClasses[tone]}`}>{official}</span>,
-    "조사 참여 여부": response ? "제출 완료" : "미제출",
+    ...(item?.yearEnd?.choice === "defer_requested" ? { "유예 희망 접수": "제출 완료" } : {}),
     "공단 확인 기준일": item?.edi?.asOf || "미확인",
   };
   const details = [
@@ -152,7 +153,8 @@ function SelfPanel({ data, year, save, busy }) {
   const { item, capabilities, window, today } = data;
   const [plan, setPlan] = useState(item?.survey?.plan || "");
   const [eligibility, setEligibility] = useState(item?.survey?.eligibility || "");
-  const [choice, setChoice] = useState(item?.yearEnd?.choice || "");
+  const [confirmed, setConfirmed] = useState(false);
+  const requested = item?.yearEnd?.choice === "defer_requested";
   const dates = { type: "date", min: today, max: `${year}-12-31` };
   const submit = (event, action, values) => {
     event.preventDefault();
@@ -178,21 +180,26 @@ function SelfPanel({ data, year, save, busy }) {
       </form> : <p className="text-sm text-[#43556D]">{periodReason(window?.survey, today)}</p>}
     </section>;
   const yearEnd = <section className={panel}>
-      <h2 className="font-semibold">건강검진 현황 및 유예 희망 조사</h2>
-      <p className="text-xs text-[#43556D]">{window?.yearEnd ? `${window.yearEnd.start} ~ ${window.yearEnd.end}` : "조사 기간 미설정"}</p>
-      {capabilities.yearEnd ? <form onSubmit={(event) => submit(event, "yearEnd", (f) => ({
-        choice, plannedDate: f.get("plannedDate") || null,
-      }))}>
+      <h2 className="font-semibold">건강검진 유예 신청 희망 접수</h2>
+      <p className="text-xs text-[#43556D]">{window?.yearEnd ? `${window.yearEnd.start} ~ ${window.yearEnd.end}` : "접수 기간 미설정"}</p>
+      {requested ? <>
+        <p className="text-sm">유예 희망이 접수되었습니다. 실제 공단 유예 신청이 완료된 것은 아닙니다.</p>
+        {capabilities.cancelYearEnd && <form onSubmit={(event) => submit(event, "yearEnd", () => ({ choice: "cancel_deferral" }))}>
+          <button type="submit" className={button} disabled={busy}>유예 희망 취소</button>
+        </form>}
+      </> : capabilities.yearEnd ? <form onSubmit={(event) => submit(event, "yearEnd", () => ({ choice: "defer_requested" }))}>
         <fieldset disabled={busy} className="grid min-w-0 gap-3">
-          <Choices label="현재 검진 상황을 선택해 주세요." name="choice" options={selfYearEndLabels} value={choice} change={setChoice} cards />
-          {choice === "planned" && <Input label="검진 예정일" name="plannedDate" {...dates} defaultValue={item?.yearEnd?.plannedDate || ""} required />}
-          {choice === "defer_requested" && <p className="text-sm text-[#43556D]">유예 희망 응답은 공단 신청이 아닙니다. 실제 처리 결과는 이 화면에서 확인할 수 있습니다.</p>}
-          <button className={`${primary} h-11 w-full self-start sm:w-auto sm:justify-self-end`} disabled={!choice || busy}>
-            {item?.yearEnd?.choice ? "제출 내용 수정" : "제출하기"}
+          <p className="text-sm">부득이하게 올해 안에 건강검진을 받기 어려운 경우에만 유예 희망을 제출해 주세요.</p>
+          <label className="flex min-h-11 cursor-pointer items-center gap-2 rounded-lg border border-[#CBDDDC] px-3 py-2 text-sm">
+            <input type="checkbox" checked={confirmed} onChange={(event) => setConfirmed(event.target.checked)} required />유예 신청을 희망합니다.
+          </label>
+          <button className={`${primary} h-11 w-full self-start sm:w-auto sm:justify-self-end`} disabled={!confirmed || busy}>
+            유예 희망 제출
           </button>
         </fieldset>
-      </form> : <p className="text-sm text-[#43556D]">{periodReason(window?.yearEnd, today, item?.deferral ? "유예 신청 처리가 시작되어 응답을 변경할 수 없습니다." : "공단 미수검으로 확인된 교직원만 응답할 수 있습니다.")}</p>}
-      {!capabilities.yearEnd && item?.yearEnd?.choice === "defer_requested" && <p className="text-sm text-[#43556D]">유예 희망 응답은 공단 신청이 아닙니다. 실제 처리 결과는 이 화면에서 확인할 수 있습니다.</p>}
+      </form> : <p className="text-sm text-[#43556D]">{!item?.ediState || item.ediState === "unknown"
+        ? "공단검진 대상 여부가 확인되지 않았습니다. 담당자에게 확인해 주세요."
+        : periodReason(window?.yearEnd, today, "공단 미수검으로 확인된 대상자만 유예 희망을 제출할 수 있습니다.")}</p>}
     </section>;
   return <>
     <SelfStatus item={item} year={year} />
@@ -205,7 +212,7 @@ function plannedTime(item) {
 }
 
 function PeriodForm({ window, year, busy, save }) {
-  const periods = hasNhisEarlySurvey(year) ? [["survey", "연초 조사"], ["yearEnd", "연말 조사"]] : [["yearEnd", "연말 조사"]];
+  const periods = hasNhisEarlySurvey(year) ? [["survey", "연초 조사"], ["yearEnd", "유예 희망 접수"]] : [["yearEnd", "유예 희망 접수"]];
   return <details className={panel}><summary className="min-h-10 cursor-pointer font-semibold">조사 기간 설정</summary>
     {!hasNhisEarlySurvey(year) && <p className="text-sm">{year}년 연초 조사 미실시</p>}
     {periods.map(([key, label]) => <form key={key} onSubmit={(event) => {
@@ -410,7 +417,7 @@ function Management({ data, capabilities: cap, staffPreview, year, request, busy
       <div className="flex flex-wrap items-center justify-between gap-2"><h2 className="font-semibold">교직원 수검 현황</h2>
         {cap.health && <button type="button" className={button} onClick={async () => {
           try {
-            await navigator.clipboard.writeText(`${year}년 공단 건강검진 안내\n온라인 보건실의 공단 건강검진 메뉴에서 본인 응답과 EDI 확인 상태를 확인해 주세요. 유예 희망 응답은 공단 신청이 아닙니다.`);
+            await navigator.clipboard.writeText(`${year}년 공단 건강검진 유예 희망 접수 안내\n공단 미수검으로 확인된 대상자 중 부득이하게 올해 안에 검진을 받기 어려운 경우에만 온라인 보건실에서 유예 희망을 제출해 주세요. 희망 제출은 실제 공단 유예 신청이 아닙니다.`);
             notify("개인정보가 없는 공통 안내문을 복사했습니다.");
           } catch { notify("안내문을 복사하지 못했습니다.", true); }
         }}><Clipboard size={16} aria-hidden /> 안내문 복사</button>}

@@ -126,6 +126,7 @@ export function createNhisStore(db, context) {
         return { item, window, today: today(timestamp), capabilities: {
           survey: windowOpen(window?.survey, timestamp) === true,
           yearEnd: windowOpen(window?.yearEnd, timestamp) === true && item?.ediState === "not_examined" && !item.deferral,
+          cancelYearEnd: windowOpen(window?.yearEnd, timestamp) === true && item?.yearEnd?.choice === "defer_requested" && !item.deferral,
           management: health(actor) || clerk, health: health(actor), clerk,
           directDeferral: (health(actor) || clerk) && canDirectlyRegisterNhisDeferral(year, today(timestamp)),
         } };
@@ -334,10 +335,17 @@ export function createNhisStore(db, context) {
             change = { survey: { eligibility: values.eligibility, plan: values.plan, month: values.month ?? null,
               plannedDate: values.plannedDate ?? null } };
           } else {
-            check(oneOf(values.choice, ["already_examined", "planned", "defer_requested", "contact_requested"])
-              && (values.choice === "planned" ? yearDate(values.plannedDate, year) && values.plannedDate >= today(timestamp) : values.plannedDate == null));
-            if (current.edi?.state !== "not_examined" || current.deferral) fail(409, "현재 연말 응답 대상이 아닙니다.");
-            change = { yearEnd: { choice: values.choice, plannedDate: values.plannedDate ?? null, submittedAt: timestamp, source: "self" } };
+            check(oneOf(values.choice, ["defer_requested", "cancel_deferral"]) && values.plannedDate == null);
+            if (current.deferral) fail(409, "EDI 처리가 시작된 신청은 변경할 수 없습니다.");
+            if (values.choice === "cancel_deferral") {
+              if (current.yearEnd?.choice !== "defer_requested") fail(409, "취소할 유예 희망 신청이 없습니다.");
+              change = { yearEnd: current.yearEnd.previousResponse ?? null };
+            } else {
+              if (current.edi?.state !== "not_examined") fail(409, "공단 미수검으로 확인된 교직원만 제출할 수 있습니다.");
+              if (current.yearEnd?.choice === "defer_requested") fail(409, "이미 유예 희망을 제출했습니다.");
+              change = { yearEnd: { choice: "defer_requested", plannedDate: null, submittedAt: timestamp,
+                source: "self", previousResponse: current.yearEnd ?? null } };
+            }
           }
         } else if (direct) {
           if (current.deferral) fail(409, "EDI 처리가 시작된 신청은 직접 등록으로 변경하거나 취소할 수 없습니다.");

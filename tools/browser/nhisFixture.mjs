@@ -93,7 +93,8 @@ export async function nhisFixtureMiddleware(req, res, next) {
     if (!scope || scope === "self") return send(200, {
       item: projected(self), today, window: fixture.window,
       capabilities: { health, clerk, management, directDeferral, survey: hasNhisEarlySurvey(year) && !!open(fixture.window.survey),
-        yearEnd: !!open(fixture.window.yearEnd) && self.ediState === "not_examined" && !self.deferral },
+        yearEnd: !!open(fixture.window.yearEnd) && self.ediState === "not_examined" && !self.deferral,
+        cancelYearEnd: !!open(fixture.window.yearEnd) && self.yearEnd?.choice === "defer_requested" && !self.deferral },
     });
     if (scope === "grantCandidates" || scope === "grant") {
       if (!health) return denied();
@@ -174,8 +175,12 @@ export async function nhisFixtureMiddleware(req, res, next) {
       if (action === "survey") {
         Object.assign(row, { survey: values, eligibilityState: values.eligibility, planState: values.plan, surveyResponseState: "answered" });
       } else if (action === "yearEnd") {
-        if (row.ediState !== "not_examined" || row.deferral) return conflict();
-        row.yearEnd = { ...values, requestedDate: today };
+        if (row.deferral) return conflict();
+        if (values.choice === "cancel_deferral" && row.yearEnd?.choice === "defer_requested") {
+          row.yearEnd = row.yearEnd.previousResponse ?? null;
+        } else if (values.choice === "defer_requested" && row.ediState === "not_examined" && row.yearEnd?.choice !== "defer_requested") {
+          row.yearEnd = { ...values, requestedDate: today, previousResponse: row.yearEnd };
+        } else return conflict();
       } else if (direct) {
         if (row.deferral) return conflict();
         if (action === "cancelDirectDeferral") {

@@ -173,6 +173,32 @@ test("management joins the active roster without writing missing records or merg
   assert.equal(records.has("nhis_records_qa/2026_S1"), false);
 });
 
+test("year-end self service only accepts deferral requests and protects history and EDI processing", async () => {
+  const { change, store, records } = fixture();
+  const path = "nhis_records_qa/2026_S1";
+  const legacy = { choice: "planned", plannedDate: "2026-12-12", source: "self" };
+  const request = { choice: "defer_requested" };
+  const cancel = { choice: "cancel_deferral" };
+  await change(teacher, "settings", 0, { yearEnd: { start: "2026-11-01", end: "2026-12-31" } });
+  await assert.rejects(change(staff, "yearEnd", 0, request), { status: 409 });
+  records.set(path, { calendarYear: 2026, staffId: "S1", revision: 1, edi: { state: "not_examined" }, yearEnd: legacy });
+  for (const choice of ["planned", "already_examined", "contact_requested"]) {
+    await assert.rejects(change(staff, "yearEnd", 1, { choice }), { status: 400 });
+  }
+  await assert.rejects(change(staff, "yearEnd", 1, request, { staffId: "C1" }), { status: 403 });
+  await change(staff, "yearEnd", 1, request);
+  assert.equal((await store.get(staff, { calendarYear: 2026 })).capabilities.cancelYearEnd, true);
+  assert.deepEqual(records.get(path + "/history/2").before.yearEnd, legacy);
+  await assert.rejects(change(staff, "yearEnd", 2, request), { status: 409 });
+  await assert.rejects(change(staff, "yearEnd", 2, cancel, {}, "2026-12-31T15:00:00Z"), { status: 409 });
+  await change(staff, "yearEnd", 2, cancel);
+  assert.deepEqual(records.get(path).yearEnd, legacy);
+  await change(staff, "yearEnd", 3, request);
+  records.set(path, { ...records.get(path), deferral: { state: "edi_processed" } });
+  await assert.rejects(change(staff, "yearEnd", 4, cancel), { status: 409 });
+  assert.equal(records.get(path).deferral.state, "edi_processed");
+});
+
 test("survey windows are saved and closed separately without exposing the 2026 early survey", async () => {
   const { change, store, records } = fixture();
   const old = { start: "2026-01-01", end: "2026-03-31" };
