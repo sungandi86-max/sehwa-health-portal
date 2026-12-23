@@ -35,7 +35,8 @@ const nhisFixtureRequest=async(query,body,signal)=>{
  const page=new URLSearchParams(location.search);
  const demo=localStorage.getItem('nhisFixtureSession')||crypto.randomUUID();
  localStorage.setItem('nhisFixtureSession',demo);
- const params=new URLSearchParams({role:page.get('role')||'staff',phase:page.get('phase')||'spring',demo,...query});
+ const params=new URLSearchParams({role:page.get('role')||'staff',phase:page.get('phase')||'spring',demo,
+  calendarYear:body?.calendarYear ?? query.calendarYear ?? 2026,...query});
  const response=await fetch(`/fixture-api/nhis?${params}`,{method:body?'POST':'GET',signal,
   ...(body?{headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}:{})});
  if(query.scope==='deferralExport'&&response.ok)return response.blob();
@@ -52,9 +53,10 @@ function NhisFixture() {
   <strong>합성 시연 · {demoDates[phase]}</strong>
   <a href={link('staff',phase)}>교직원</a><a href={link('health',phase)}>보건교사</a><a href={link('clerk',phase)}>행정실</a>
   <a href={link(role,'spring')}>연초 조사</a><a href={link(role,'autumn')}>연말 조사</a>
+  <a href={link(role,'next')}>2027년 시연</a>
   {role==='clerk'&&phase==='autumn'&&<a href="/fixture-api/nhis-sample.pdf" download>합성 EDI PDF 다운로드</a>}
  </nav>{params.has('links') ? <NhisCheckupsEntry uid={role} request={nhisFixtureRequest} /> :
-  <NhisWorkspace initialYear={2026} entry={params.get('view') || (role==='health'?'admin':role==='clerk'?'edi':null)} request={nhisFixtureRequest}/>}</>;
+  <NhisWorkspace initialYear={phase==='next'?2027:2026} entry={params.get('view') || (role==='health'?'admin':role==='clerk'?'edi':null)} request={nhisFixtureRequest}/>}</>;
 }
 createRoot(document.getElementById('root')).render(<BrowserRouter><Header/><Routes>
  <Route path="/" element={<Home config={{appName:"합성 온라인 보건실",subtitle:"합성 테스트"}}/>}/>

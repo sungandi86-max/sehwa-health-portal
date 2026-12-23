@@ -1,0 +1,62 @@
+"""Inspect the 2026 transition in the loopback-only synthetic workspace."""
+
+import os
+from pathlib import Path
+
+from playwright.sync_api import expect, sync_playwright
+
+
+base = f"http://127.0.0.1:{int(os.environ.get('BROWSER_FIXTURE_PORT', '4183'))}"
+out = Path(os.environ["NHIS_BROWSER_OUTPUT"])
+with sync_playwright() as pw, pw.chromium.launch(channel="chrome", headless=True) as browser:
+    for width in (1440, 390):
+        context = browser.new_context(viewport={"width": width, "height": 900})
+        page = context.new_page()
+        page.route("**/*", lambda route: route.continue_() if route.request.url.startswith(base + "/") else route.abort())
+        page.on("dialog", lambda dialog: dialog.accept())
+        page.goto(f"{base}/fixture/nhis?role=staff&phase=autumn")
+        expect(page.get_by_text("2026년 연초 조사 미실시")).to_be_visible()
+        expect(page.get_by_role("button", name="계획 저장")).to_have_count(0)
+        page.goto(f"{base}/firebase-checkups/nhis?view=admin&role=health&phase=autumn")
+        expect(page.get_by_role("button", name="미응답", exact=False)).to_have_count(0)
+        page.get_by_text("조사 기간 설정", exact=True).click()
+        expect(page.get_by_text("2026년 연초 조사 미실시")).to_be_visible()
+        expect(page.get_by_label("연초 조사 시작")).to_have_count(0)
+        page.get_by_label("연말 조사 시작").fill("2026-12-20")
+        page.get_by_role("button", name="연말 조사 기간 저장").click()
+        expect(page.get_by_text("저장했습니다.", exact=True)).to_be_visible()
+        page.get_by_role("checkbox", name="합성 교직원 1 직접 등록 선택", exact=True).check()
+        page.get_by_role("checkbox", name="합성 교직원 2 직접 등록 선택", exact=True).check()
+        page.get_by_text("선택한 교직원의 유예 희망 의사를 모두 확인했습니다.").click()
+        page.screenshot(path=str(out / f"nhis-transition-{width}.png"))
+        page.get_by_role("button", name="선택 대상 직접 등록").click()
+        expect(page.get_by_text("저장 2건", exact=False)).to_be_visible()
+        page.goto(f"{base}/fixture/nhis?role=staff&phase=autumn")
+        expect(page.get_by_text("유예 신청 희망 (담당자 등록)", exact=True)).to_be_visible()
+        page.goto(f"{base}/firebase-checkups/nhis?view=edi&role=clerk&phase=autumn")
+        page.get_by_role("button", name="유예 신청 관리").click()
+        row = page.get_by_role("row").filter(has=page.get_by_text("합성 교직원 2", exact=True))
+        row.get_by_role("button", name="상세 보기").click()
+        page.get_by_role("button", name="직접 등록 취소").click()
+        expect(page.get_by_text("저장했습니다.", exact=True)).to_be_visible()
+        expect(row).to_have_count(0)
+        page.goto(f"{base}/firebase-checkups/nhis?view=admin&role=health&phase=next")
+        page.get_by_text("조사 기간 설정", exact=True).click()
+        page.get_by_label("연말 조사 시작").fill("2027-11-01")
+        page.get_by_label("연말 조사 마감").fill("2027-12-31")
+        page.get_by_role("button", name="연말 조사 기간 저장").click()
+        expect(page.get_by_text("저장했습니다.", exact=True)).to_be_visible()
+        page.get_by_text("조사 기간 설정", exact=True).click()
+        expect(page.get_by_text("연초 조사 · 미설정")).to_be_visible()
+        page.get_by_label("연초 조사 시작").fill("2027-01-01")
+        page.get_by_label("연초 조사 마감").fill("2027-03-31")
+        page.get_by_role("button", name="연초 조사 기간 저장").click()
+        expect(page.get_by_text("저장했습니다.", exact=True)).to_be_visible()
+        page.get_by_text("조사 기간 설정", exact=True).click()
+        expect(page.get_by_label("연말 조사 시작")).to_have_value("2027-11-01")
+        page.get_by_label("검진 연도").select_option("2026")
+        expect(page.get_by_text("연초 조사 미실시", exact=True)).to_be_visible()
+        expect(page.get_by_role("checkbox", name="직접 등록 선택", exact=False)).to_have_count(0)
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+        context.close()
+        print(f"{width}px PASS", flush=True)

@@ -1,6 +1,7 @@
 import { firebaseRuntimePolicy } from "../../common/firebaseEnvironment.js";
 import { nhisReleaseEnvironment } from "../../common/nhisReleasePolicy.js";
 import { nhisEdiDocumentDateError } from "../../common/nhisEdiDateValidation.js";
+import { canDirectlyRegisterNhisDeferral, hasNhisEarlySurvey } from "../../common/nhisSurveyPolicy.js";
 import { validateFirestoreDb } from "../../common/firestoreResources.js";
 import { getAssignmentId, CURRENT_SCHOOL_YEAR, CURRENT_SEMESTER } from "./staffDirectory.js";
 
@@ -30,13 +31,15 @@ export function createNhisStore(db, context) {
   const enabledGrant = (grant, actor) => grant?.active === true && grant.staffId === actor.staffId && grant.uid === actor.uid
     && grant.assignmentId === getAssignmentId(actor.uid) && actor.roles.includes("staff");
   const manager = (actor, grant) => health(actor) || enabledGrant(grant, actor);
-  const safe = (item) => item && ({
-    calendarYear: item.calendarYear, staffId: item.staffId, revision: item.revision,
-    survey: item.survey ?? null, edi: item.edi ?? null, yearEnd: item.yearEnd ?? null,
+  const safe = (item, year = item?.calendarYear) => item && ({
+    calendarYear: year, staffId: item.staffId, revision: item.revision,
+    survey: hasNhisEarlySurvey(year) ? item.survey ?? null : null, edi: item.edi ?? null,
+    yearEnd: item.yearEnd ? { choice: item.yearEnd.choice, plannedDate: item.yearEnd.plannedDate ?? null,
+      submittedAt: item.yearEnd.submittedAt ?? null, source: item.yearEnd.source || "self" } : null,
     deferral: item.deferral ?? null, evidenceState: item.evidence ? "recheck_required" : "unlinked",
-    eligibilityState: item.survey?.eligibility ?? "unknown",
-    surveyResponseState: item.survey ? "answered" : "unanswered",
-    planState: item.survey?.plan ?? "unanswered",
+    eligibilityState: hasNhisEarlySurvey(year) ? item.survey?.eligibility ?? "unknown" : "unknown",
+    surveyResponseState: !hasNhisEarlySurvey(year) ? "not_conducted" : item.survey ? "answered" : "unanswered",
+    planState: hasNhisEarlySurvey(year) ? item.survey?.plan ?? "unanswered" : "not_conducted",
     ediState: item.edi?.state ?? "unknown",
   });
   const yearOf = (value) => {
@@ -112,17 +115,19 @@ export function createNhisStore(db, context) {
 
     async get(actor, input, readActiveStaff, timestamp = new Date().toISOString()) {
       const year = yearOf(input.calendarYear);
-      const window = read(await collection("settings").doc(String(year)).get());
+      const settings = read(await collection("settings").doc(String(year)).get());
+      const window = settings && { ...settings, survey: hasNhisEarlySurvey(year) ? settings.survey ?? null : null };
       if (input.scope === undefined || input.scope === "self") {
         if (input.staffId !== undefined && input.staffId !== actor.staffId) fail(403, "본인 기록만 조회할 수 있습니다.");
         const record = read(await recordRef(year, actor.staffId).get());
-        const item = safe(record);
+        const item = safe(record, year);
         if (item) item.evidenceState = await evidenceState((ref) => ref.get(), year, actor.staffId, record.evidence);
         const clerk = enabledGrant(read(await grantRef(actor.uid).get()), actor);
         return { item, window, today: today(timestamp), capabilities: {
           survey: windowOpen(window?.survey, timestamp) === true,
           yearEnd: windowOpen(window?.yearEnd, timestamp) === true && item?.ediState === "not_examined" && !item.deferral,
           management: health(actor) || clerk, health: health(actor), clerk,
+          directDeferral: (health(actor) || clerk) && canDirectlyRegisterNhisDeferral(year, today(timestamp)),
         } };
       }
       if (input.scope === "grant") {
@@ -222,7 +227,7 @@ export function createNhisStore(db, context) {
         return [index, round?.latestCorrection?.timestamp || round?.timestamp || null];
       }));
       return { items: selected.map(({ staffId, name, department, position }, index) => ({
-        ...safe(records[index] ?? { staffId, calendarYear: year, revision: 0 }), name, department, position,
+        ...safe(records[index] ?? { staffId, calendarYear: year, revision: 0 }, year), name, department, position,
         ediUpdatedAt: records[index]?.edi?.updatedAt || ediTimes.get(index) || null,
         handlerName: directory.find((person) => person.staffId === records[index]?.deferral?.handledByStaffId)?.name || null,
       })), window, next: page.length > 100 ? selected.at(-1).staffId : null };
@@ -234,24 +239,30 @@ export function createNhisStore(db, context) {
         && values && typeof values === "object" && !Array.isArray(values));
       const grantAction = ["grant", "revoke"].includes(action);
       const settings = action === "settings";
+      const direct = ["registerDeferral", "cancelDirectDeferral"].includes(action);
       const self = ["survey", "yearEnd"].includes(action);
-      check(grantAction || settings || self || ["edi", "ediCorrect", "ediImport", "deferral", "evidence"].includes(action));
+      check(grantAction || settings || self || direct || ["edi", "ediCorrect", "ediImport", "deferral", "evidence"].includes(action));
       const fields = { grant: ["confirmed"], revoke: ["confirmed"], settings: ["survey", "yearEnd"],
         survey: ["eligibility", "plan", "month", "plannedDate"], yearEnd: ["choice", "plannedDate"], edi: ["asOf", "state"],
         ediCorrect: ["asOf", "state"], ediImport: ["asOf", "state", "received", "printed", "confirmedCorrection"],
-        deferral: ["state", "processedDate"], evidence: ["submissionId"] };
+        deferral: ["state", "processedDate"], evidence: ["submissionId"],
+        registerDeferral: ["confirmed", "replaceExisting"], cancelDirectDeferral: ["confirmed"] };
       check(Object.keys(values).every((key) => fields[action].includes(key)));
-      if (settings) for (const period of [values.survey, values.yearEnd]) {
-        check(period && typeof period === "object" && !Array.isArray(period) && Object.keys(period).every((key) => ["start", "end"].includes(key)));
-      }
       const year = grantAction ? null : yearOf(input.calendarYear);
       const staffId = self ? actor.staffId : input.staffId;
       if (self && input.staffId !== undefined && input.staffId !== actor.staffId) fail(403, "본인 기록만 응답할 수 있습니다.");
       if ((grantAction || settings || action === "evidence") && !health(actor)) fail(403, "보건교사 권한이 필요합니다.");
+      if (!hasNhisEarlySurvey(year) && (action === "survey" || settings && Object.hasOwn(values, "survey"))) {
+        fail(409, "2026년 연초 조사는 실시하지 않습니다.");
+      }
+      if (direct) {
+        if (!canDirectlyRegisterNhisDeferral(year, today(timestamp))) fail(403, "유예 희망 직접 등록·정정은 2026년 운영 기간에만 가능합니다.");
+        check(values.confirmed === true && (action !== "registerDeferral" || typeof values.replaceExisting === "boolean"));
+      }
       if (action === "evidence" && environment === "production") fail(409, "확인서 유형 검증 전에는 기존 확인서를 연결할 수 없습니다.");
       const importing = action === "ediImport";
       const edi = importing || ["edi", "ediCorrect"].includes(action);
-      const canWrite = (grant) => edi ? manager(actor, grant) : enabledGrant(grant, actor);
+      const canWrite = (grant) => edi || direct ? manager(actor, grant) : enabledGrant(grant, actor);
       const ediActorRole = health(actor) ? "health_teacher" : "edi_clerk";
       if (importing) {
         check(date(values.received) && date(values.printed));
@@ -260,18 +271,18 @@ export function createNhisStore(db, context) {
         check(yearDate(values.asOf, year) && values.asOf <= values.printed && values.received <= values.printed
           && typeof values.confirmedCorrection === "boolean" && oneOf(values.state, ["examined", "not_examined", "not_eligible"]));
       }
-      if (edi || action === "deferral") {
+      if (edi || direct || action === "deferral") {
         const grant = read(await grantRef(actor.uid).get());
         if (!canWrite(grant)) fail(403, "EDI 처리 권한이 필요합니다.");
       }
       if (grantAction) check(values.confirmed === true && id(input.targetUid) && input.targetUid !== actor.uid && id(staffId));
       if (!grantAction && !settings) check(id(staffId));
-      if (edi || ["grant", "deferral", "evidence"].includes(action)) await validateStaff(staffId);
+      if (edi || direct || ["grant", "deferral", "evidence"].includes(action)) await validateStaff(staffId);
       const ref = grantAction ? grantRef(input.targetUid) : settings ? collection("settings").doc(String(year))
         : collection("records").doc(`${year}_${staffId}`);
       const fingerprint = JSON.stringify([action, staffId ?? null, expectedRevision, Object.keys(values).sort().map((key) => [key, values[key]])]);
       return db.runTransaction(async (tx) => {
-        if (edi || action === "deferral") {
+        if (edi || direct || action === "deferral") {
           const grant = read(await tx.get(grantRef(actor.uid)));
           if (!canWrite(grant)) fail(403, "EDI 처리 권한이 필요합니다.");
         }
@@ -301,10 +312,15 @@ export function createNhisStore(db, context) {
           } else if (current.staffId !== staffId || current.uid !== input.targetUid) fail(404, "위임 기록을 찾을 수 없습니다.");
           change = { uid: input.targetUid, staffId, assignmentId, active: action === "grant" };
         } else if (settings) {
-          const { survey, yearEnd } = values;
-          for (const period of [survey, yearEnd]) check(yearDate(period?.start, year) && yearDate(period?.end, year) && period.start <= period.end);
-          check(survey.end < yearEnd.start);
-          change = { survey: { start: survey.start, end: survey.end }, yearEnd: { start: yearEnd.start, end: yearEnd.end } };
+          check(Object.keys(values).length > 0);
+          for (const period of Object.values(values)) {
+            check(period === null || (typeof period === "object" && !Array.isArray(period)
+              && Object.keys(period).every((key) => ["start", "end"].includes(key))
+              && yearDate(period.start, year) && yearDate(period.end, year) && period.start <= period.end));
+          }
+          const updated = { ...current, ...values };
+          if (hasNhisEarlySurvey(year) && updated.survey && updated.yearEnd) check(updated.survey.end < updated.yearEnd.start);
+          change = values;
         } else if (self) {
           const periods = read(await tx.get(collection("settings").doc(String(year))));
           if (!windowOpen(periods?.[action], timestamp)) fail(409, "현재 응답 기간이 아닙니다.");
@@ -321,7 +337,18 @@ export function createNhisStore(db, context) {
             check(oneOf(values.choice, ["already_examined", "planned", "defer_requested", "contact_requested"])
               && (values.choice === "planned" ? yearDate(values.plannedDate, year) && values.plannedDate >= today(timestamp) : values.plannedDate == null));
             if (current.edi?.state !== "not_examined" || current.deferral) fail(409, "현재 연말 응답 대상이 아닙니다.");
-            change = { yearEnd: { choice: values.choice, plannedDate: values.plannedDate ?? null, submittedAt: timestamp } };
+            change = { yearEnd: { choice: values.choice, plannedDate: values.plannedDate ?? null, submittedAt: timestamp, source: "self" } };
+          }
+        } else if (direct) {
+          if (current.deferral) fail(409, "EDI 처리가 시작된 신청은 직접 등록으로 변경하거나 취소할 수 없습니다.");
+          if (action === "cancelDirectDeferral") {
+            if (current.yearEnd?.source !== "staff_recorded") fail(409, "담당자가 직접 등록한 신청만 취소할 수 있습니다.");
+            change = { yearEnd: current.yearEnd.previousResponse ?? null };
+          } else {
+            if (current.yearEnd?.choice === "defer_requested") fail(409, "이미 유예 신청 희망이 등록되어 있습니다.");
+            if (current.yearEnd && !values.replaceExisting) fail(409, "기존 본인 응답을 확인하고 정정에 동의해 주세요.");
+            change = { yearEnd: { choice: "defer_requested", plannedDate: null, submittedAt: timestamp, source: "staff_recorded",
+              registeredByStaffId: actor.staffId, registeredByRole: ediActorRole, previousResponse: current.yearEnd ?? null } };
           }
         } else if (edi) {
           const { asOf, state } = values;
@@ -365,7 +392,7 @@ export function createNhisStore(db, context) {
         tx.set(ref, next);
         tx.create(ref.collection("history").doc(String(revision)), {
           action, actor: actor.staffId, timestamp, revision,
-          ...(edi ? { actorRole: ediActorRole } : {}),
+          ...(edi || direct ? { actorRole: ediActorRole } : {}),
           ...(importing ? { source: { type: "edi_pdf", received: values.received, printed: values.printed } } : {}),
           before: Object.fromEntries(Object.keys(change).map((key) => [key, current[key] ?? null])), after: change,
         });

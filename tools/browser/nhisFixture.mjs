@@ -1,6 +1,7 @@
 import { makeNhisDeferralXlsx, nhisDeferralInScope, nhisExportFilename, NHIS_XLSX_TYPE } from "../../server/lib/nhisDeferralXlsx.js";
 import { makeSyntheticEdiPdf, sampleEdiDepartment, sampleEdiName } from "./nhisEdiFixture.mjs";
 import { demoDates } from "./nhisDemoDates.js";
+import { canDirectlyRegisterNhisDeferral, hasNhisEarlySurvey } from "../../common/nhisSurveyPolicy.js";
 
 const sessions = new Map();
 let samplePdf;
@@ -11,7 +12,7 @@ const periods = {
   yearEnd: { start: "2026-11-01", end: "2026-12-31" },
 };
 
-function createFixture() {
+function createFixture(year) {
   const roster = Array.from({ length: 80 }, (_, index) => {
     const staffId = `DEMO-${String(index + 1).padStart(3, "0")}`;
     const kind = index % 8;
@@ -28,7 +29,10 @@ function createFixture() {
       evidenceState: kind === 0 ? "verified" : "unlinked",
       deferral: kind === 6 ? { state: "edi_processed", processedDate: "2026-11-20", handledAt: "2026-11-20T03:00:00Z", handledByStaffId: "DEMO-003" } : null };
   });
-  return { roster, window: structuredClone(periods), grants: new Map([["DEMO-003", { active: true, revision: 1 }]]), receipts: new Set(), rounds: new Map() };
+  const rows = year === 2026 ? roster : roster.map((row) => ({ ...row, survey: null, surveyResponseState: "unanswered",
+    planState: "unanswered", eligibilityState: "unknown", edi: null, ediState: "unknown", ediUpdatedAt: null, yearEnd: null, deferral: null }));
+  return { roster: rows, window: year === 2026 ? { ...structuredClone(periods), survey: null } : { revision: 0 },
+    grants: new Map([["DEMO-003", { active: true, revision: 1 }]]), receipts: new Set(), rounds: new Map() };
 }
 
 export async function nhisFixtureMiddleware(req, res, next) {
@@ -52,13 +56,15 @@ export async function nhisFixtureMiddleware(req, res, next) {
   const role = query.get("role");
   const phase = query.get("phase");
   const today = phases[phase];
-  const key = query.get("demo");
-  if (!["staff", "health", "clerk"].includes(role) || !Object.hasOwn(phases, phase) || !/^[a-f0-9-]{36}$/.test(key || "")) {
+  const demo = query.get("demo");
+  const year = Number(query.get("calendarYear") || 2026);
+  const key = `${demo}:${year}`;
+  if (!["staff", "health", "clerk"].includes(role) || !Object.hasOwn(phases, phase) || !/^[a-f0-9-]{36}$/.test(demo || "")) {
     return send(400, { message: "시연 주소를 확인해 주세요." });
   }
   if (!sessions.has(key)) {
     if (sessions.size >= 32) sessions.delete(sessions.keys().next().value);
-    sessions.set(key, createFixture());
+    sessions.set(key, createFixture(year));
   }
   const fixture = sessions.get(key);
   const { roster, grants, rounds, receipts } = fixture;
@@ -69,11 +75,14 @@ export async function nhisFixtureMiddleware(req, res, next) {
   const scope = query.get("scope");
   const rowOf = (id) => roster.find((row) => row.staffId === id);
   const self = rowOf(selfId);
+  const directDeferral = management && canDirectlyRegisterNhisDeferral(year, today);
   const projected = (row) => {
-    if (phase !== "spring") return row;
-    return { ...row, edi: null, ediState: "unknown", ediUpdatedAt: null, yearEnd: null, deferral: null, evidenceState: "unlinked" };
+    const projectedRow = { ...row };
+    if (!hasNhisEarlySurvey(year)) Object.assign(projectedRow, { survey: null, surveyResponseState: "not_conducted", planState: "not_conducted" });
+    if (phase === "spring") Object.assign(projectedRow, { edi: null, ediState: "unknown", ediUpdatedAt: null, yearEnd: null, deferral: null, evidenceState: "unlinked" });
+    return projectedRow;
   };
-  const open = (period) => period.start <= today && today <= period.end;
+  const open = (period) => period && period.start <= today && today <= period.end;
   const denied = () => send(403, { message: "이 시연 역할에는 처리 권한이 없습니다." });
   const conflict = () => send(409, { message: "현재 기록과 일치하지 않습니다. 새로고침해 주세요." });
   const candidates = roster.map(({ staffId, name, department, position }, index) => ({
@@ -83,8 +92,8 @@ export async function nhisFixtureMiddleware(req, res, next) {
   if (req.method === "GET") {
     if (!scope || scope === "self") return send(200, {
       item: projected(self), today, window: fixture.window,
-      capabilities: { health, clerk, management, survey: open(fixture.window.survey),
-        yearEnd: phase === "autumn" && open(fixture.window.yearEnd) && self.ediState === "not_examined" && !self.deferral },
+      capabilities: { health, clerk, management, directDeferral, survey: hasNhisEarlySurvey(year) && !!open(fixture.window.survey),
+        yearEnd: !!open(fixture.window.yearEnd) && self.ediState === "not_examined" && !self.deferral },
     });
     if (scope === "grantCandidates" || scope === "grant") {
       if (!health) return denied();
@@ -140,12 +149,17 @@ export async function nhisFixtureMiddleware(req, res, next) {
       return res.end(bytes);
     }
     const { action, values, expectedRevision, staffId, targetUid, requestId } = JSON.parse(body);
+    const direct = ["registerDeferral", "cancelDirectDeferral"].includes(action);
     if ((["settings", "grant", "revoke", "evidence"].includes(action) && !health)
-      || (["edi", "ediCorrect", "ediImport"].includes(action) && !management) || (action === "deferral" && !clerk)) return denied();
+      || (["edi", "ediCorrect", "ediImport"].includes(action) && !management) || (action === "deferral" && !clerk)
+      || (direct && (!directDeferral || values.confirmed !== true))) return denied();
+    if (!hasNhisEarlySurvey(year) && (action === "survey" || action === "settings" && Object.hasOwn(values, "survey"))) return conflict();
     if (receipts.has(`${role}:${requestId}`)) return send(200, { duplicate: true });
     if (action === "settings") {
       if (fixture.window.revision !== expectedRevision) return conflict();
-      fixture.window = { ...values, revision: expectedRevision + 1 };
+      const updated = { ...fixture.window, ...values, revision: expectedRevision + 1 };
+      if (hasNhisEarlySurvey(year) && updated.survey && updated.yearEnd && updated.survey.end >= updated.yearEnd.start) return conflict();
+      fixture.window = updated;
     } else if (action === "grant" || action === "revoke") {
       const candidate = candidates.find((row) => row.staffId === staffId && row.targetUid === targetUid);
       if (!values.confirmed || !candidate || (action === "grant" && !candidate.canGrant)) return denied();
@@ -162,6 +176,15 @@ export async function nhisFixtureMiddleware(req, res, next) {
       } else if (action === "yearEnd") {
         if (row.ediState !== "not_examined" || row.deferral) return conflict();
         row.yearEnd = { ...values, requestedDate: today };
+      } else if (direct) {
+        if (row.deferral) return conflict();
+        if (action === "cancelDirectDeferral") {
+          if (row.yearEnd?.source !== "staff_recorded") return conflict();
+          row.yearEnd = row.yearEnd.previousResponse ?? null;
+        } else {
+          if (row.yearEnd?.choice === "defer_requested" || row.yearEnd && !values.replaceExisting) return conflict();
+          row.yearEnd = { choice: "defer_requested", source: "staff_recorded", requestedDate: today, previousResponse: row.yearEnd };
+        }
       } else if (["edi", "ediCorrect", "ediImport"].includes(action)) {
         const old = row.edi;
         const correction = action === "ediCorrect" || action === "ediImport" && values.confirmedCorrection;

@@ -92,17 +92,20 @@ test("server-approved delegation, per-record EDI history, concurrent writes and 
 });
 
 test("calendar windows, self-report, official status and deferral remain independent", async () => {
-  const { change, store } = fixture();
+  const { change: write, store } = fixture();
+  const change = (actor, action, revision, values, target = {}, timestamp = "2027-11-25T03:00:00Z") =>
+    write(actor, action, revision, values, { calendarYear: 2027, ...target }, timestamp);
   const survey = { eligibility: "eligible", plan: "already_examined" };
   await assert.rejects(change(staff, "survey", 0, survey), { status: 409 });
-  await change(teacher, "settings", 0, { survey: { start: "2026-01-01", end: "2026-02-28" },
-    yearEnd: { start: "2026-11-01", end: "2026-12-31" } });
+  await change(teacher, "settings", 0, { survey: { start: "2027-01-01", end: "2027-02-28" } });
+  await assert.rejects(change(staff, "yearEnd", 0, { choice: "defer_requested" }), { status: 409 });
+  await change(teacher, "settings", 1, { yearEnd: { start: "2027-11-01", end: "2027-12-31" } });
   await assert.rejects(change(staff, "survey", 0, survey, { staffId: "C1" }), { status: 403 });
-  const early = "2026-01-15T00:00:00Z";
-  await assert.rejects(change(staff, "survey", 0, { ...survey, plan: "nhis", month: 2, plannedDate: "2026-03-15" }, {}, early), { status: 400 });
-  await change(staff, "survey", 0, { ...survey, plan: "nhis", month: 3, plannedDate: "2026-03-15" }, {}, early);
-  assert.equal((await store.get(staff, { calendarYear: 2026 })).item.edi, null);
-  await change(teacher, "edi", 1, { asOf: "2026-11-20", state: "not_examined" }, { staffId: staff.staffId });
+  const early = "2027-01-15T00:00:00Z";
+  await assert.rejects(change(staff, "survey", 0, { ...survey, plan: "nhis", month: 2, plannedDate: "2027-03-15" }, {}, early), { status: 400 });
+  await change(staff, "survey", 0, { ...survey, plan: "nhis", month: 3, plannedDate: "2027-03-15" }, {}, early);
+  assert.equal((await store.get(staff, { calendarYear: 2027 })).item.edi, null);
+  await change(teacher, "edi", 1, { asOf: "2027-11-20", state: "not_examined" }, { staffId: staff.staffId });
   await change(staff, "yearEnd", 2, { choice: "defer_requested" });
   await assert.rejects(change(teacher, "deferral", 3, { state: "processing" }, { staffId: staff.staffId }), { status: 403 });
   await change(teacher, "grant", 0, { confirmed: true }, { targetUid: clerk.uid, staffId: clerk.staffId });
@@ -111,13 +114,13 @@ test("calendar windows, self-report, official status and deferral remain indepen
   assert.equal((await store.get(clerk, { calendarYear: 2026 }, undefined, time)).capabilities.clerk, true);
   await assert.rejects(store.get(clerk, { calendarYear: 2026, scope: "grant", targetUid: clerk.uid, staffId: clerk.staffId }), { status: 403 });
   await change(clerk, "deferral", 3, { state: "processing" }, { staffId: staff.staffId });
-  await change(clerk, "deferral", 4, { state: "edi_processed", processedDate: "2026-11-25" }, { staffId: staff.staffId });
-  const { item } = await store.get(staff, { calendarYear: 2026 });
+  await change(clerk, "deferral", 4, { state: "edi_processed", processedDate: "2027-11-25" }, { staffId: staff.staffId }, "2027-12-31T15:00:00Z");
+  const { item } = await store.get(staff, { calendarYear: 2027 });
   assert.equal(item.edi.state, "not_examined");
-  assert.equal(item.survey.plannedDate, "2026-03-15");
+  assert.equal(item.survey.plannedDate, "2027-03-15");
   assert.equal(item.yearEnd.choice, "defer_requested");
   assert.equal(item.deferral.state, "edi_processed");
-  assert.equal((await store.get(staff, { calendarYear: 2027 })).item, null);
+  assert.equal((await store.get(staff, { calendarYear: 2026 })).item, null);
 });
 
 test("only matching certificate and live review qualify; no evidence reference leaks", async () => {
@@ -155,17 +158,80 @@ test("management joins the active roster without writing missing records or merg
   const { change, store, records } = fixture();
   const directory = async () => [staff, clerk].map(({ staffId }) => ({ staffId, employmentStatus: "재직" }));
   await assert.rejects(store.get(clerk, { scope: "management", calendarYear: 2026 }, directory), { status: 403 });
-  await change(teacher, "settings", 0, { survey: { start: "2026-01-01", end: "2026-02-28" },
-    yearEnd: { start: "2026-11-01", end: "2026-12-31" } });
-  await change(clerk, "survey", 0, { eligibility: "unsure", plan: "undecided" }, {}, "2026-01-15T00:00:00Z");
+  records.set("nhis_records_qa/2026_C1", { calendarYear: 2026, staffId: "C1", revision: 1, survey: { eligibility: "unsure", plan: "undecided" } });
+  await assert.rejects(change(teacher, "settings", 0, { survey: { start: "2026-01-01", end: "2026-02-28" } }), { status: 409 });
+  await change(teacher, "settings", 0, { yearEnd: { start: "2026-11-01", end: "2026-12-31" } });
+  await assert.rejects(change(clerk, "survey", 1, { eligibility: "unsure", plan: "undecided" }, {}, "2026-01-15T00:00:00Z"), { status: 409 });
   const { items } = await store.get(teacher, { scope: "management", calendarYear: 2026 }, directory);
   assert.deepEqual(items.map((item) => item.staffId), ["C1", "S1"]);
-  assert.equal(items[0].planState, "undecided");
-  assert.equal(items[0].surveyResponseState, "answered");
+  assert.equal(items[0].planState, "not_conducted");
+  assert.equal(items[0].surveyResponseState, "not_conducted");
+  assert.equal(records.get("nhis_records_qa/2026_C1").survey.plan, "undecided");
   assert.equal(items[1].eligibilityState, "unknown");
-  assert.equal(items[1].surveyResponseState, "unanswered");
+  assert.equal(items[1].surveyResponseState, "not_conducted");
   assert.equal(items[1].ediState, "unknown");
   assert.equal(records.has("nhis_records_qa/2026_S1"), false);
+});
+
+test("survey windows are saved and closed separately without exposing the 2026 early survey", async () => {
+  const { change, store, records } = fixture();
+  const old = { start: "2026-01-01", end: "2026-03-31" };
+  records.set("nhis_settings_qa/2026", { revision: 1, survey: old });
+  assert.equal((await store.get(staff, { calendarYear: 2026 }, undefined, "2026-02-01T03:00:00Z")).capabilities.survey, false);
+  await change(teacher, "settings", 1, { yearEnd: { start: "2026-12-01", end: "2026-12-31" } });
+  assert.deepEqual(records.get("nhis_settings_qa/2026").survey, old);
+  const target = { calendarYear: 2027 };
+  const late = { start: "2027-11-01", end: "2027-12-31" };
+  await change(teacher, "settings", 0, { yearEnd: late }, target);
+  const early = { start: "2027-01-01", end: "2027-03-31" };
+  await assert.rejects(change(staff, "survey", 0, { eligibility: "eligible", plan: "nhis" }, target, "2027-02-01T03:00:00Z"), { status: 409 });
+  await assert.rejects(change(teacher, "settings", 1, { survey: { ...early, start: "2026-12-30" } }, target), { status: 400 });
+  await assert.rejects(change(teacher, "settings", 1, { survey: { ...early, start: "2027-04-01" } }, target), { status: 400 });
+  await change(teacher, "settings", 1, { survey: early }, target);
+  assert.deepEqual(records.get("nhis_settings_qa/2027").yearEnd, late);
+  assert.equal((await store.get(staff, target, undefined, "2027-03-31T15:00:00Z")).capabilities.survey, false);
+  await change(teacher, "settings", 2, { yearEnd: null }, target);
+  assert.deepEqual(records.get("nhis_settings_qa/2027").survey, early);
+  assert.equal(records.get("nhis_settings_qa/2027").yearEnd, null);
+});
+
+test("authorized 2026 register, correction, cancellation and export preserve consent and the EDI processing boundary", async () => {
+  const { change, store, records } = fixture();
+  const person = { staffId: staff.staffId };
+  const grant = { targetUid: clerk.uid, staffId: clerk.staffId };
+  const confirmed = { confirmed: true, replaceExisting: false };
+  const selfResponse = { choice: "contact_requested", source: "self", submittedAt: time };
+  const record = "nhis_records_qa/2026_S1";
+  records.set(record, { calendarYear: 2026, staffId: "S1", revision: 1, yearEnd: selfResponse });
+  await assert.rejects(change(staff, "registerDeferral", 1, confirmed, person), { status: 403 });
+  await assert.rejects(change(clerk, "registerDeferral", 1, confirmed, person), { status: 403 });
+  await assert.rejects(change(teacher, "registerDeferral", 1, { ...confirmed, confirmed: false }, person), { status: 400 });
+  await assert.rejects(change(teacher, "registerDeferral", 1, confirmed, person), { status: 409 });
+  await assert.rejects(change(teacher, "registerDeferral", 1, confirmed, { ...person, calendarYear: 2027 }), { status: 403 });
+  await assert.rejects(change(teacher, "registerDeferral", 1, confirmed, person, "2026-12-31T15:00:00Z"), { status: 403 });
+  await change(teacher, "registerDeferral", 1, { ...confirmed, replaceExisting: true }, person, "2026-12-31T14:59:59Z");
+  assert.equal(records.get(record).yearEnd.source, "staff_recorded");
+  assert.equal(records.get(record + "/history/2").actorRole, "health_teacher");
+  assert.deepEqual(records.get(record + "/history/2").before.yearEnd, selfResponse);
+  assert.equal(records.get(record).deferral, undefined);
+  const self = await store.get(staff, { calendarYear: 2026 }, undefined, time);
+  assert.equal(self.item.yearEnd.source, "staff_recorded");
+  assert.equal(Object.hasOwn(self.item.yearEnd, "previousResponse"), false);
+  await change(teacher, "grant", 0, { confirmed: true }, grant);
+  const directory = async () => [{ staffId: "S1", name: "Synthetic", employmentStatus: "재직" }];
+  const exported = await store.deferralExport(clerk, { calendarYear: 2026, range: "all" }, directory);
+  assert.equal(exported.entries.length, 1);
+  assert.equal(exported.entries[0].requestedDate, "2026-12-31");
+  await assert.rejects(store.deferralExport(teacher, { calendarYear: 2026, range: "all" }, directory), { status: 403 });
+  await change(clerk, "cancelDirectDeferral", 2, { confirmed: true }, person);
+  assert.deepEqual(records.get(record).yearEnd, selfResponse);
+  assert.equal(records.get(record + "/history/3").actorRole, "edi_clerk");
+  await change(clerk, "registerDeferral", 3, { ...confirmed, replaceExisting: true }, person);
+  await change(clerk, "deferral", 4, { state: "processing" }, person);
+  await assert.rejects(change(teacher, "cancelDirectDeferral", 5, { confirmed: true }, person), { status: 409 });
+  await change(clerk, "deferral", 5, { state: "edi_processed", processedDate: "2026-11-25" }, person);
+  await assert.rejects(change(teacher, "cancelDirectDeferral", 6, { confirmed: true }, person), { status: 409 });
+  assert.equal(records.get(record).deferral.state, "edi_processed");
 });
 
 test("evidence read failure returns recheck_required without changing official status", async () => {
@@ -244,7 +310,7 @@ test("approved production contract isolates the ledger and denies EDI preview wr
   assert.equal(records.get("nhis_records_production/2026_C1/history/1").actorRole, "health_teacher");
   assert.equal((await change(clerk, "edi", 0, edi, person)).code, 403);
   assert.equal((await change(teacher, "settings", 0, {
-    survey: { start: "2026-01-01", end: "2026-03-31" }, yearEnd: { start: "2026-11-01", end: "2026-12-31" },
+    yearEnd: { start: "2026-11-01", end: "2026-12-31" },
   })).code, 200);
   assert.equal((await change(teacher, "grant", 0, { confirmed: true }, target)).code, 200);
   assert.equal((await change(clerk, "edi", 0, edi, person)).code, 200);

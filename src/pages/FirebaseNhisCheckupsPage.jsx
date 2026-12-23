@@ -4,6 +4,7 @@ import { Navigate, useSearchParams } from "react-router-dom";
 import { AdminWorkspaceLayout } from "../components/AdminWorkspaceLayout.jsx";
 import FirebaseStaffSubmissionAccessGate from "../components/FirebaseStaffSubmissionAccessGate.jsx";
 import NhisEdiImport, { NhisEdiComparison } from "../components/NhisEdiImport.jsx";
+import { hasNhisEarlySurvey } from "../../common/nhisSurveyPolicy.js";
 import { PortalBackToHome, PortalPageHeader, PortalPageLayout } from "../components/PortalSubpageLayout.jsx";
 import { filterNhisRoster, nextDeferralState, nhisCalendarYear, nhisEntry, nhisPreviewEnabled, requestNhis, summarizeNhisRoster } from "../lib/nhisCheckups.js";
 
@@ -42,7 +43,7 @@ function RosterValue({ label, item, value }) {
   </span>;
 }
 
-function RosterStats({ summary, active, select }) {
+function RosterStats({ summary, active, select, earlySurvey }) {
   const group = (stats, title, cards) => <section className="space-y-2">
     <h3 className="text-sm font-semibold">{title}</h3>
     <div className={cards ? "grid grid-cols-2 gap-2 lg:grid-cols-4" : "flex flex-wrap gap-2"}>
@@ -57,7 +58,8 @@ function RosterStats({ summary, active, select }) {
   return <div className="space-y-3">
     <h2 className="font-semibold">전체 교직원 현황</h2>
     {group(officialStats, "공단검진 공식 확인", true)}
-    {group(responseStats, "교직원 본인 응답", false)}
+    {group(earlySurvey ? responseStats : { planned: responseStats.planned, deferred: responseStats.deferred }, "교직원 응답·신청", false)}
+    {!earlySurvey && <p className="text-sm text-[#43556D]">연초 조사 미실시</p>}
     <p className="text-sm text-[#43556D]">최종 EDI 기준일: {summary.asOf || "미확인"} · 갱신: {localTime(summary.updatedAt)}
       {summary.rate !== null && ` · 공식 수검률: ${summary.rate}%`}</p>
   </div>;
@@ -90,12 +92,12 @@ function periodReason(period, today, fallback) {
   return fallback;
 }
 
-function Status({ item }) {
+function Status({ item, year }) {
   const labels = {
-    "검진 계획": item?.survey?.eligibility === "not_eligible" ? "비대상" : planLabels[item?.survey?.plan] || "미응답",
+    "검진 계획": !hasNhisEarlySurvey(year) ? "미실시" : item?.survey?.eligibility === "not_eligible" ? "비대상" : planLabels[item?.survey?.plan] || "미응답",
     "확인서 제출·확인 상태": evidenceLabels[item?.evidenceState || "unlinked"],
     "공단 수검 여부": ediLabels[item?.ediState || "unknown"],
-    "검진 예정일·유예 신청": yearEndLabels[item?.yearEnd?.choice] || "미응답",
+    "검진 예정일·유예 신청": item?.yearEnd?.source === "staff_recorded" ? "유예 신청 희망 (담당자 등록)" : yearEndLabels[item?.yearEnd?.choice] || "미응답",
     "유예 신청 처리 결과": item?.deferral?.processedDate
       ? `${deferralLabels[item.deferral.state]} (${item.deferral.processedDate})`
       : deferralLabels[item?.deferral?.state] || "처리 기록 없음",
@@ -115,7 +117,7 @@ function SelfPanel({ data, year, save, busy }) {
     event.preventDefault();
     save(action, values(new FormData(event.currentTarget)), { expectedRevision: item?.revision || 0 });
   };
-  const survey = <section className={panel}>
+  const survey = !hasNhisEarlySurvey(year) ? <p className="text-sm text-[#43556D]">{year}년 연초 조사 미실시</p> : <section className={panel}>
       <h2 className="font-semibold">연초 공단검진 계획</h2>
       <p className="text-xs text-[#43556D]">{window?.survey ? `${window.survey.start} ~ ${window.survey.end}` : "조사 기간 미설정"}</p>
       {capabilities.survey ? <form className="space-y-3" onSubmit={(event) => submit(event, "survey", (f) => ({
@@ -151,7 +153,7 @@ function SelfPanel({ data, year, save, busy }) {
   return <>
     <section className={panel}><h2 className="font-semibold">나의 공단검진 현황</h2>
       <p className="text-sm font-semibold">대상 여부: {item?.ediState === "not_eligible" ? "비대상자 (공단 확인)" : ["examined", "not_examined"].includes(item?.ediState) ? "대상자 (공단 확인)" : eligibilityLabels[item?.survey?.eligibility] || "미확인"} · {capabilities.survey ? "연초 검진 계획 응답 가능" : capabilities.yearEnd ? "연말 조사 응답 가능" : "현재 응답할 조사 없음"}</p>
-      <Status item={item} />
+      <Status item={item} year={year} />
       <p className="text-xs text-[#43556D]">예정: {plannedTime(item)} · 공단 확인 기준일: {item?.edi?.asOf || "없음"}</p>
     </section>
     {capabilities.yearEnd ? <>{yearEnd}{survey}</> : <>{survey}{yearEnd}</>}
@@ -162,20 +164,24 @@ function plannedTime(item) {
   return item?.yearEnd?.plannedDate || item?.survey?.plannedDate || (item?.survey?.month ? `${item.survey.month}월` : "미등록");
 }
 
-function PeriodForm({ window, busy, save }) {
+function PeriodForm({ window, year, busy, save }) {
+  const periods = hasNhisEarlySurvey(year) ? [["survey", "연초 조사"], ["yearEnd", "연말 조사"]] : [["yearEnd", "연말 조사"]];
   return <details className={panel}><summary className="min-h-10 cursor-pointer font-semibold">조사 기간 설정</summary>
-    <form onSubmit={(event) => {
-      event.preventDefault();
-      const f = new FormData(event.currentTarget);
-      save("settings", { survey: { start: f.get("ss"), end: f.get("se") },
-        yearEnd: { start: f.get("ys"), end: f.get("ye") } }, { expectedRevision: window?.revision || 0 });
-    }}><fieldset disabled={busy} className="grid gap-2 sm:grid-cols-2">
-      <Input label="연초 조사 시작" name="ss" type="date" defaultValue={window?.survey?.start} required />
-      <Input label="연초 조사 마감" name="se" type="date" defaultValue={window?.survey?.end} required />
-      <Input label="연말 조사 시작" name="ys" type="date" defaultValue={window?.yearEnd?.start} required />
-      <Input label="연말 조사 마감" name="ye" type="date" defaultValue={window?.yearEnd?.end} required />
-      <button className={primary}>조사 기간 저장</button>
-    </fieldset></form>
+    {!hasNhisEarlySurvey(year) && <p className="text-sm">{year}년 연초 조사 미실시</p>}
+    {periods.map(([key, label]) => <form key={key} onSubmit={(event) => {
+      event.preventDefault(); const f = new FormData(event.currentTarget);
+      save("settings", { [key]: { start: f.get("start"), end: f.get("end") } }, { expectedRevision: window?.revision || 0 });
+    }}><fieldset disabled={busy} className="grid items-end gap-2 sm:grid-cols-2">
+      <legend className="font-semibold">{label} · {window?.[key] ? "설정됨" : "미설정"}</legend>
+      <Input label={`${label} 시작`} name="start" type="date" min={`${year}-01-01`} max={`${year}-12-31`} defaultValue={window?.[key]?.start} required />
+      <Input label={`${label} 마감`} name="end" type="date" min={`${year}-01-01`} max={`${year}-12-31`} defaultValue={window?.[key]?.end} required />
+      <button className={primary}>{label} 기간 저장</button>
+      {window?.[key] && <button type="button" className={button} onClick={() => {
+        if (globalThis.confirm(`${label} 기간을 미설정으로 변경하시겠습니까? 기존 응답은 보존됩니다.`)) {
+          save("settings", { [key]: null }, { expectedRevision: window.revision });
+        }
+      }}>{label} 기간 해제</button>}
+    </fieldset></form>)}
   </details>;
 }
 
@@ -230,14 +236,20 @@ export function NhisGrantForm({ year, request, busy, save, onDirectory, version 
   </details>;
 }
 
-function RowDetail({ item, year, today, capabilities, request, busy, save, queueEdi, tab }) {
+function RowDetail({ item, year, today, capabilities, directDeferral, request, busy, save, queueEdi, tab }) {
   const [detail, setDetail] = useState(null);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
   const [correction, setCorrection] = useState(false);
   const target = { staffId: item.staffId, expectedRevision: item.revision };
   return <div className="space-y-3 border-t border-[#DDEAE7] pt-3">
-    <Status item={{ ...item, evidenceState: detail?.evidenceState || item.evidenceState }} />
+    <Status item={{ ...item, evidenceState: detail?.evidenceState || item.evidenceState }} year={year} />
+    {directDeferral && (tab === "all" || tab === "deferral") && item.yearEnd?.source === "staff_recorded" && !item.deferral &&
+      <button type="button" className={button} disabled={busy} onClick={() => {
+        if (globalThis.confirm(`${item.name}님의 직접 등록을 취소합니까? 기존 본인 응답이 있으면 복원됩니다.`)) {
+          save("cancelDirectDeferral", { confirmed: true }, target);
+        }
+      }}>직접 등록 취소</button>}
     <button type="button" className={button} disabled={loading || busy} onClick={async () => {
       setLoading(true); setError(""); setDetail(null);
       try {
@@ -281,6 +293,7 @@ function Management({ data, capabilities: cap, staffPreview, year, request, busy
   const [filter, setFilter] = useState("all");
   const [search, setSearch] = useState("");
   const [selected, setSelected] = useState([]);
+  const [directSelected, setDirectSelected] = useState([]);
   const [opened, setOpened] = useState("");
   const [items, setItems] = useState([]);
   const [limit, setLimit] = useState(20);
@@ -323,9 +336,13 @@ function Management({ data, capabilities: cap, staffPreview, year, request, busy
   const shown = visible.slice(0, limit);
   const selectedRows = visible.filter((row) => selected.includes(row.staffId));
   const chosen = selectedRows.filter(nextDeferralState);
+  const directAllowed = data.capabilities.directDeferral && (cap.health || cap.clerk);
+  const directRows = tab === "all" && directAllowed ? visible.filter((row) => directSelected.includes(row.staffId)
+    && !row.deferral && row.yearEnd?.choice !== "defer_requested") : [];
+  const replaces = directRows.filter((row) => row.yearEnd);
   const summary = !loading && !error ? summarizeNhisRoster(items) : null;
   function switchTab(value, status = "all") {
-    setTab(value); setOpened(""); setSelected([]); setFilter(status); setLimit(20); setDeferralFilter("all"); setSearch("");
+    setTab(value); setOpened(""); setSelected([]); setDirectSelected([]); setFilter(status); setLimit(20); setDeferralFilter("all"); setSearch("");
   }
   async function download() {
     setDownloading(true);
@@ -343,7 +360,7 @@ function Management({ data, capabilities: cap, staffPreview, year, request, busy
   return <>
     <h2 className="text-lg font-semibold">{cap.health ? "보건교사 검진 관리" : "행정실 EDI 업무"}</h2>
     {staffPreview && <p className="text-sm text-[#43556D]">읽기 전용 미리보기</p>}
-    {summary && <RosterStats summary={summary} active={filter} select={(status) => switchTab("all", status)} />}
+    {summary && <RosterStats summary={summary} earlySurvey={hasNhisEarlySurvey(year)} active={filter} select={(status) => switchTab("all", status)} />}
     <section className={panel}>
       <nav aria-label="공동 관리 업무" className="flex flex-wrap gap-2">
         {Object.entries({ all: "전체 현황", edi: "EDI 현황 관리", deferral: cap.health ? "유예 처리 현황" : "유예 신청 관리" }).map(([value, label]) =>
@@ -361,10 +378,25 @@ function Management({ data, capabilities: cap, staffPreview, year, request, busy
       <div className="grid gap-2 sm:grid-cols-2">
         <label className="space-y-1 text-sm font-medium"><span>교직원 검색</span><span className="flex items-center gap-2"><Search size={16} aria-hidden />
           <input className={field} value={search} onChange={(event) => { setSearch(event.target.value); setLimit(20); }} /></span></label>
-        <Select label="현황 필터" options={{ all: "전체", ...Object.fromEntries([...Object.values(officialStats), ...Object.values(responseStats)].map(([label, value]) => [value, label])) }}
+        <Select label="현황 필터" options={{ all: "전체", ...Object.fromEntries([...Object.values(officialStats), ...Object.values(responseStats)]
+          .filter(([, value]) => hasNhisEarlySurvey(year) || value !== "unanswered").map(([label, value]) => [value, label])) }}
           placeholder={null} value={filter} onChange={(event) => { setFilter(event.target.value); setLimit(20); }} />
       </div>
       {summary && <p className="text-xs text-[#43556D]">전체 {items.length}명 · 검색 결과 {visible.length}명 · 현재 표시 {shown.length}명</p>}
+      {directAllowed && tab === "all" && <p className="text-sm">유예 희망 직접 등록 대상자를 선택하세요. 등록은 실제 공단 신청이나 EDI 처리 완료가 아닙니다.</p>}
+      {directRows.length > 0 && <form onSubmit={(event) => {
+        event.preventDefault();
+        saveBatch(directRows.map((row) => ({ ...row, expectedRevision: row.revision, action: "registerDeferral",
+          values: { confirmed: true, replaceExisting: Boolean(row.yearEnd) } })));
+      }}><fieldset disabled={busy} key={directRows.map((row) => row.staffId).join(",")} className="space-y-2 rounded-lg border border-[#DDEAE7] p-3">
+        <legend className="font-semibold">유예 희망 직접 등록 · {directRows.length}명</legend>
+        <p className="text-sm">{directRows.map((row) => row.name).join(", ")}</p>
+        <label className="flex gap-2 text-sm"><input type="checkbox" required /> 선택한 교직원의 유예 희망 의사를 모두 확인했습니다.</label>
+        {replaces.length > 0 && <label className="flex gap-2 text-sm"><input type="checkbox" required />
+          기존 본인 응답 정정 확인: {replaces.map((row) => `${row.name} (${yearEndLabels[row.yearEnd.choice]})`).join(", ")}
+        </label>}
+        <button className={primary}>선택 대상 직접 등록</button>
+      </fieldset></form>}
       {tab === "edi" && canEditEdi(cap) && <NhisEdiImport items={items} year={year} today={data.today} request={request}
         busy={busy || loading || Boolean(error)} setBusy={setBusy} refresh={() => load(new AbortController().signal)}
         button={button} field={field} primary={primary} />}
@@ -422,25 +454,29 @@ function Management({ data, capabilities: cap, staffPreview, year, request, busy
         {shown.map((item) => <div key={item.staffId} role="rowgroup" className="my-2 rounded-lg border border-[#DDEAE7] p-2 lg:my-0 lg:rounded-none lg:border-0">
         <div role="row" className="grid grid-cols-2 items-center gap-2 text-sm lg:grid-cols-[1fr_1fr_1fr_1.25fr_1fr_1fr_1fr_auto]">
           <div role="cell" className="flex min-w-0 items-center gap-2 font-semibold">
+            {tab === "all" && directAllowed && !item.deferral && item.yearEnd?.choice !== "defer_requested" &&
+              <input type="checkbox" aria-label={`${item.name || item.staffId} 직접 등록 선택`} disabled={busy}
+                checked={directSelected.includes(item.staffId)} onChange={(event) => setDirectSelected((current) =>
+                  event.target.checked ? [...current, item.staffId] : current.filter((id) => id !== item.staffId))} />}
             {tab === "deferral" && cap.clerk && <input type="checkbox" aria-label={`${item.name || item.staffId} 유예 처리 선택`}
               checked={selected.includes(item.staffId)} onChange={(event) => setSelected((current) => event.target.checked
                 ? [...current, item.staffId] : current.filter((id) => id !== item.staffId))} />}
             <span className="min-w-0 break-words">{item.name || item.staffId}</span>
           </div>
           {Object.entries({ 부서: item.department, 대상: item.ediState === "not_eligible" ? "비대상자" : ["examined", "not_examined"].includes(item.ediState) ? "대상자" : eligibilityLabels[item.eligibilityState] || "미확인",
-            계획: item.eligibilityState === "not_eligible" ? "비대상" : planLabels[item.planState] || "미응답", 수검: ediLabels[item.ediState],
-            예정: plannedTime(item), 유예: deferralLabels[item.deferral?.state] || (item.yearEnd?.choice === "defer_requested" ? "신청 희망" : "") }).map(([label, value]) =>
+            계획: !hasNhisEarlySurvey(year) ? "미실시" : item.eligibilityState === "not_eligible" ? "비대상" : planLabels[item.planState] || "미응답", 수검: ediLabels[item.ediState],
+            예정: plannedTime(item), 유예: deferralLabels[item.deferral?.state] || (item.yearEnd?.source === "staff_recorded" ? "신청 희망 (담당자 등록)" : item.yearEnd?.choice === "defer_requested" ? "신청 희망" : "") }).map(([label, value]) =>
             <RosterValue key={label} label={label} item={item} value={value} />)}
           <div role="cell"><button type="button" className={button} aria-expanded={opened === item.staffId}
             onClick={() => setOpened(opened === item.staffId ? "" : item.staffId)}>{opened === item.staffId ? "닫기" : "상세 보기"}</button></div>
         </div>
-        {opened === item.staffId && <div role="row"><div role="cell" aria-colspan={8}><RowDetail item={item} year={year} today={data.today} request={request} capabilities={cap} busy={busy} save={save} tab={tab}
+        {opened === item.staffId && <div role="row"><div role="cell" aria-colspan={8}><RowDetail item={item} year={year} today={data.today} request={request} capabilities={cap} directDeferral={directAllowed} busy={busy} save={save} tab={tab}
           queueEdi={(entry) => setQueued((current) => [...current.filter((row) => row.staffId !== entry.staffId), entry])} /></div></div>}
       </div>)}</div>
       {shown.length < visible.length && <button type="button" className={button} onClick={() => setLimit(limit + 20)}>대상자 더 보기</button>}
     </section>
     {cap.health && <section className="space-y-2" aria-label="공단검진 설정">
-      <PeriodForm window={data.window} busy={busy} save={save} />
+      <PeriodForm window={data.window} year={year} busy={busy} save={save} />
       <NhisGrantForm year={year} request={request} busy={busy} save={save} />
     </section>}
   </>;
