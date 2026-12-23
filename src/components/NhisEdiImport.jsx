@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { Upload } from "lucide-react";
+import { nhisEdiDocumentDateError } from "../../common/nhisEdiDateValidation.js";
 import { ediNameKey, planNhisEdiImport } from "../lib/nhisEdiPdfLayout.js";
 
 const states = { examined: "수검 완료", not_examined: "미수검", not_eligible: "비대상" };
@@ -53,9 +54,8 @@ export default function NhisEdiImport({ items, year, today, request, busy, setBu
     try {
       const { readNhisEdiPdf } = await import("../lib/nhisEdiPdf.js");
       const data = await readNhisEdiPdf(file);
-      if (![data.received, data.printed].every((date) => date.startsWith(`${year}-`)) || data.printed > today) {
-        throw new Error("선택한 검진 연도와 PDF 날짜가 일치하지 않거나 출력일이 미래입니다.");
-      }
+      const dateError = nhisEdiDocumentDateError(data, year, today);
+      if (dateError) throw new Error(dateError);
       setAsOf(data.received); setDocument(data);
     } catch (cause) { setError(cause.message || "EDI PDF를 읽지 못했습니다."); }
     finally { setReading(false); }

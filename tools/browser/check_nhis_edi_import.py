@@ -37,13 +37,29 @@ with sync_playwright() as pw, pw.chromium.launch(channel="chrome", headless=True
                 page.get_by_role("button", name="행정실 화면 미리보기").click()
                 page.get_by_role("button", name="EDI 현황 관리").click()
             expect(page.get_by_label("EDI PDF 불러오기")).to_have_count(0)
-        page.goto(f"{base}/fixture/nhis?role=clerk&phase=autumn")
-        page.get_by_role("button", name="EDI 현황 관리").click()
         sample = page.request.get(f"{base}/fixture-api/nhis-sample.pdf")
         assert sample.ok
-        page.get_by_label("EDI PDF 불러오기").set_input_files({
+        pdf = {
             "name": "nhis-edi-synthetic.pdf", "mimeType": "application/pdf", "buffer": sample.body()
-        })
+        }
+        if width == 1440:
+            page.goto(f"{base}/fixture/nhis?role=clerk&phase=spring")
+            page.get_by_role("button", name="EDI 현황 관리").click()
+            expect(page.get_by_label("EDI PDF 불러오기")).to_be_enabled()
+            page.get_by_label("EDI PDF 불러오기").set_input_files(pdf)
+            expect(page.get_by_role("alert")).to_contain_text("오늘(2026-02-10)보다 늦습니다.")
+        page.goto(f"{base}/fixture/nhis?role=clerk&phase=autumn")
+        expect(page.get_by_text("합성 시연 · 2026-12-21")).to_be_visible()
+        page.get_by_role("button", name="EDI 현황 관리").click()
+        if width == 1440:
+            page.get_by_label("검진 연도").select_option("2025")
+            expect(page.get_by_label("EDI PDF 불러오기")).to_be_enabled()
+            page.get_by_label("EDI PDF 불러오기").set_input_files(pdf)
+            expect(page.get_by_role("alert")).to_contain_text("연도가 다릅니다.")
+            page.get_by_label("검진 연도").select_option("2026")
+        expect(page.get_by_label("EDI PDF 불러오기")).to_be_enabled()
+        page.get_by_label("EDI PDF 불러오기").set_input_files(pdf)
+        expect(page.get_by_label("자료 기준일")).to_have_value("2026-12-16")
         expect(page.get_by_text("추출 39명 · 수검 완료 22명 · 미수검 16명 · 비대상 1명")).to_be_visible(timeout=30000)
         expect(page.get_by_role("button", name="0건 일괄 반영")).to_be_disabled()
         assert not sent
@@ -59,7 +75,7 @@ with sync_playwright() as pw, pw.chromium.launch(channel="chrome", headless=True
         expect(page.get_by_text("반영 1건 · 중복 건너뜀 0건 · 실패 0건 · 미실행 0건")).to_be_visible()
         expect(page.get_by_role("button", name="0건 일괄 반영")).to_be_disabled()
         page.get_by_text("회차별 현황 비교", exact=True).click()
-        page.get_by_label("비교 기준일").fill("2026-11-16")
+        page.get_by_label("비교 기준일").fill("2026-12-16")
         page.get_by_role("button", name="직전 기록과 비교").click()
         expect(page.get_by_text("이번 회차 미확인 41명", exact=False)).to_be_visible()
         assert len(sent) == 40

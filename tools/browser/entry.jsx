@@ -1,4 +1,5 @@
 import Header from "../../src/components/Header.jsx";
+import { demoDates } from "./nhisDemoDates.js";
 import { NhisWorkspace } from "../../src/pages/FirebaseNhisCheckupsPage.jsx";
 import Home from "../../src/pages/HomePage.jsx";
 import HealthPanel from "../../src/components/HealthScreeningTypeAdminPanel.jsx";
@@ -47,7 +48,7 @@ function NhisFixture() {
  const phase=params.get('phase')||'spring';
  const link=(nextRole,nextPhase)=>`/fixture/nhis?role=${nextRole}&phase=${nextPhase}`;
  return <><nav aria-label="합성 시연 전환" className="mx-auto flex max-w-6xl flex-wrap gap-3 px-4 py-2 text-sm">
-  <strong>합성 시연 · {phase==='spring'?'2026-02-10':'2026-11-25'}</strong>
+  <strong>합성 시연 · {demoDates[phase]}</strong>
   <a href={link('staff',phase)}>교직원</a><a href={link('health',phase)}>보건교사</a><a href={link('clerk',phase)}>행정실</a>
   <a href={link(role,'spring')}>연초 조사</a><a href={link(role,'autumn')}>연말 조사</a>
   {role==='clerk'&&phase==='autumn'&&<a href="/fixture-api/nhis-sample.pdf" download>합성 EDI PDF 다운로드</a>}

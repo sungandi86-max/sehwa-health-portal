@@ -1,5 +1,6 @@
 import { firebaseRuntimePolicy } from "../../common/firebaseEnvironment.js";
 import { nhisReleaseEnvironment } from "../../common/nhisReleasePolicy.js";
+import { nhisEdiDocumentDateError } from "../../common/nhisEdiDateValidation.js";
 import { validateFirestoreDb } from "../../common/firestoreResources.js";
 import { getAssignmentId, CURRENT_SCHOOL_YEAR, CURRENT_SEMESTER } from "./staffDirectory.js";
 
@@ -252,9 +253,13 @@ export function createNhisStore(db, context) {
       const importing = action === "ediImport";
       const edi = importing || ["edi", "ediCorrect"].includes(action);
       const canWrite = (grant) => importing || !edi ? enabledGrant(grant, actor) : mayWriteEdi(actor, grant);
-      if (importing) check(yearDate(values.received, year) && yearDate(values.printed, year) && yearDate(values.asOf, year)
-        && values.asOf <= values.printed && values.received <= values.printed && values.printed <= today(timestamp)
-        && typeof values.confirmedCorrection === "boolean" && oneOf(values.state, ["examined", "not_examined", "not_eligible"]));
+      if (importing) {
+        check(date(values.received) && date(values.printed));
+        const dateError = nhisEdiDocumentDateError(values, year, today(timestamp));
+        if (dateError) fail(400, dateError);
+        check(yearDate(values.asOf, year) && values.asOf <= values.printed && values.received <= values.printed
+          && typeof values.confirmedCorrection === "boolean" && oneOf(values.state, ["examined", "not_examined", "not_eligible"]));
+      }
       if (edi || action === "deferral") {
         const grant = read(await grantRef(actor.uid).get());
         if (!canWrite(grant)) fail(403, "EDI 처리 권한이 필요합니다.");

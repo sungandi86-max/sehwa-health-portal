@@ -8,7 +8,7 @@ test("three-page EDI report returns only dates and permitted cells", async () =>
   const task = getDocument({ data: await makeSyntheticEdiPdf(), verbosity: 0, isEvalSupported: false });
   try {
     const data = await extractNhisEdiLayout(await task.promise);
-    assert.deepEqual([data.received, data.printed, data.entries.length], ["2026-11-16", "2026-11-21", 39]);
+    assert.deepEqual([data.received, data.printed, data.entries.length], ["2026-12-16", "2026-12-21", 39]);
     assert.deepEqual(["examined", "not_examined", "not_eligible"].map((state) => data.entries.filter((row) => row.state === state).length), [22, 16, 1]);
     assert.ok(data.entries.every((row) => Object.keys(row).join(",") === "number,name,department,state"));
     assert.doesNotMatch(JSON.stringify(data), /000000|주민등록|구강검진|암검진/);

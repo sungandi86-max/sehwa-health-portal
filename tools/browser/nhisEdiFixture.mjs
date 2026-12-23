@@ -1,6 +1,7 @@
 import { readFile } from "node:fs/promises";
 import { PDFDocument } from "pdf-lib";
 import fontkit from "@pdf-lib/fontkit";
+import { demoEdiDates } from "./nhisDemoDates.js";
 
 export const sampleEdiName = (index) => `합성검진${"가나다라마바사아자차카타파하"[Math.floor(index / 14)]}${"가나다라마바사아자차카타파하"[index % 14]}`;
 export const sampleEdiDepartment = (index) => ["연구부", "교무부", "행정실"][index % 3];
@@ -14,8 +15,8 @@ export async function makeSyntheticEdiPdf() {
     const page = pdf.addPage([841.89, 595.28]);
     const write = (text, x, y) => page.drawText(text, { x, y, size: 8, font });
     write("합성 시연 전용 건강검진 대상자", 72, 550);
-    write("받은 일자: 2026.11.16", 80, 528);
-    write("출력 일자: 2026.11.21", 658, 528);
+    write(`받은 일자: ${demoEdiDates.received.replaceAll("-", ".")}`, 80, 528);
+    write(`출력 일자: ${demoEdiDates.printed.replaceAll("-", ".")}`, 658, 528);
     for (const [label, x] of [["연번", 69], ["부서명", 113], ["증번호", 174], ["가입자명", 225], ["주민등록번호", 279], ["근무구분", 352]]) write(label, x, 457);
     for (const [label, x] of [["일반검진", 394], ["구강검진", 435], ["암검진", 538]]) write(label, x, 462);
     write("실시여부", 394, 453); write("실시여부", 435, 453); write("대상여부", 538, 453);

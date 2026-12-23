@@ -302,6 +302,17 @@ test("PDF import is clerk-only, rejects identifiers and stale writes, and record
   await assert.rejects(change(clerk, "ediImport", 2, values, person), { status: 403 });
 });
 
+test("EDI document dates distinguish the wrong year from a future print date at Seoul midnight", async () => {
+  const { change } = fixture();
+  await change(teacher, "grant", 0, { confirmed: true }, { targetUid: clerk.uid, staffId: clerk.staffId });
+  const person = { staffId: staff.staffId };
+  const values = { asOf: "2026-12-16", received: "2026-12-16", printed: "2026-12-21", state: "examined", confirmedCorrection: false };
+  await assert.rejects(change(clerk, "ediImport", 0, { ...values, received: "2025-12-16" }, person, "2026-12-20T14:59:59Z"), /연도가 다릅니다/);
+  await assert.rejects(change(clerk, "ediImport", 0, values, person, "2026-12-20T14:59:59Z"), /오늘\(2026-12-20\)보다 늦습니다/);
+  await assert.rejects(change(clerk, "ediImport", 0, { ...values, asOf: "2026-12-22" }, person, "2026-12-20T15:00:00Z"), { status: 400 });
+  assert.equal((await change(clerk, "ediImport", 0, values, person, "2026-12-20T15:00:00Z")).revision, 1);
+});
+
 test("deferral export enforces clerk delegation, canonical scope and literal XLSX cells", async () => {
   const { db, records, change } = fixture();
   const target = { targetUid: clerk.uid, staffId: clerk.staffId };

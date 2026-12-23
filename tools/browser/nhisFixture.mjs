@@ -1,12 +1,10 @@
 import { makeNhisDeferralXlsx, nhisDeferralInScope, nhisExportFilename, NHIS_XLSX_TYPE } from "../../server/lib/nhisDeferralXlsx.js";
 import { makeSyntheticEdiPdf, sampleEdiDepartment, sampleEdiName } from "./nhisEdiFixture.mjs";
+import { demoDates } from "./nhisDemoDates.js";
 
 const sessions = new Map();
 let samplePdf;
-const phases = {
-  spring: "2026-02-10",
-  autumn: "2026-11-25",
-};
+const phases = demoDates;
 const periods = {
   revision: 1,
   survey: { start: "2026-01-01", end: "2026-03-31" },

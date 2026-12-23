@@ -8,7 +8,9 @@ The approved UI outside the EDI workflow and the release gates are unchanged.
 Start `node tools/browser/serve.mjs` with `BROWSER_FIXTURE_PORT=4183`,
 then open `http://127.0.0.1:4183/fixture/nhis?role=clerk&phase=autumn`.
 Use the synthetic PDF download in the demo toolbar, then load it in the
-EDI tab. The sample uses a three-page report with 39 entirely fictional
+EDI tab. Select year 2026. The autumn demo uses 2026-12-21 (KST), and the
+sample was received on 2026-12-16 and printed on 2026-12-21. It has three
+pages with 39 entirely fictional
 staff. No real PDF or extracted personal values are stored in this repo.
 
 ## Operating contract
