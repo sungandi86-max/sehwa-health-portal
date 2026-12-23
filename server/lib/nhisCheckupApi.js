@@ -1,24 +1,25 @@
-import { firebaseRuntimePolicy } from "../../common/firebaseEnvironment.js";
+import { nhisReleaseEnvironment } from "../../common/nhisReleasePolicy.js";
 import { verifyCurrentStaffSubmissionIdentity } from "./tbSubmissionGuard.js";
 import { readJsonBody, readStaffDirectory } from "./staffDirectory.js";
 import { createNhisStore, NhisError } from "./nhisCheckupStore.js";
 import { assertSheetResource, sheetResource } from "./environmentResources.js";
 
-async function readDedicatedQaDirectory(context) {
+async function readNhisDirectory(context, environment) {
   const workbook = sheetResource("staff", context);
-  if (assertSheetResource(workbook, context).policy !== "qaDedicated") {
-    throw new NhisError(503, "격리된 QA 교직원 명단이 필요합니다.");
+  if (assertSheetResource(workbook, context).policy !== (environment === "qa" ? "qaDedicated" : "productionOnly")) {
+    throw new NhisError(503, "공단검진 환경에 맞는 교직원 명단이 필요합니다.");
   }
   return readStaffDirectory({ allowInvalidEmploymentStatus: false, context });
 }
 
 export async function handleNhisCheckupRequest(req, res, {
   context = process.env, auth = verifyCurrentStaffSubmissionIdentity,
-  directory = () => readDedicatedQaDirectory(context), now = () => new Date().toISOString(),
+  directory, now = () => new Date().toISOString(),
 } = {}) {
   res.setHeader("Cache-Control", "private, no-store");
   const error = (status, message) => res.status(status).json({ ok: false, message });
-  if (firebaseRuntimePolicy(context).environment !== "qa" || context.NHIS_CHECKUP_QA_ENABLED !== "true") {
+  const environment = nhisReleaseEnvironment(context);
+  if (!environment) {
     return error(503, "공단검진 기능이 활성화되지 않았습니다.");
   }
   if (!["GET", "POST"].includes(req.method)) return error(405, "지원하지 않는 요청입니다.");
@@ -33,10 +34,20 @@ export async function handleNhisCheckupRequest(req, res, {
     }
     const actor = { uid, staffId: access.staffId, roles: access.roles };
     const store = createNhisStore(access.db, context);
+    let roster;
+    const readRoster = () => (roster ??= Promise.resolve()
+      .then(() => directory ? directory({ allowInvalidEmploymentStatus: false }) : readNhisDirectory(context, environment))
+      .then((result) => result.directory));
+    async function validateStaff(staffId, status = 400) {
+      const matches = (await readRoster()).filter((item) => item.staffId === staffId);
+      if (matches.length !== 1 || matches[0].employmentStatus !== "재직") {
+        throw new NhisError(status, "재직 교직원 ID를 확인해 주세요.");
+      }
+    }
+    if (environment === "production") await validateStaff(actor.staffId, 403);
     if (req.method === "POST" && req.query?.scope === "deferralExport") {
       const exportInput = await readJsonBody(req, { maxBytes: 65536 });
-      const result = await store.deferralExport(actor, exportInput,
-        async () => (await directory({ allowInvalidEmploymentStatus: false })).directory);
+      const result = await store.deferralExport(actor, exportInput, readRoster);
       const { makeNhisDeferralXlsx, nhisExportFilename, NHIS_XLSX_TYPE } = await import("./nhisDeferralXlsx.js");
       const bytes = await makeNhisDeferralXlsx(result.year, result.entries);
       res.setHeader("Content-Type", NHIS_XLSX_TYPE);
@@ -50,13 +61,8 @@ export async function handleNhisCheckupRequest(req, res, {
     if (!input || typeof input !== "object" || Array.isArray(input) || Object.keys(input).some((key) => !allowed.includes(key))) {
       return error(400, "공단검진 요청 값을 확인해 주세요.");
     }
-    const result = req.method === "GET" ? await store.get(actor, input,
-      async () => (await directory({ allowInvalidEmploymentStatus: false })).directory, now())
-      : await store.change(actor, input, now(), async (staffId) => {
-        const data = await directory({ allowInvalidEmploymentStatus: false });
-        const matches = data.directory.filter((item) => item.staffId === staffId);
-        if (matches.length !== 1 || matches[0].employmentStatus !== "재직") throw new NhisError(400, "재직 교직원 ID를 확인해 주세요.");
-      });
+    const result = req.method === "GET" ? await store.get(actor, input, readRoster, now())
+      : await store.change(actor, input, now(), validateStaff);
     return res.status(200).json({ ok: true, ...result });
   } catch (cause) {
     if (cause instanceof NhisError) return error(cause.status, cause.message);

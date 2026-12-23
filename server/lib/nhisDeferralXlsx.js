@@ -28,6 +28,6 @@ export async function makeNhisDeferralXlsx(year, entries) {
   ]));
   sheet.getRow(1).font = { bold: true, color: { argb: "FFFFFFFF" } };
   sheet.getRow(1).fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FF0D4EA6" } };
-  sheet.autoFilter = "A1:G1";
+  sheet.autoFilter = `A1:G${sheet.rowCount}`;
   return Buffer.from(await workbook.xlsx.writeBuffer());
 }

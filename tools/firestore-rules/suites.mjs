@@ -2,6 +2,7 @@ const nhis = "^NHIS Emulator:";
 const cpr = "^real local Admin SDK: 100 synthetic staff";
 
 export const suites = {
+  nhis: [{ name: "nhis", selector: `--test-name-pattern=${nhis}`, expected: 1 }],
   isolated: [
     { name: "nhis", selector: `--test-name-pattern=${nhis}`, expected: 1 },
     { name: "legacy", selector: `--test-skip-pattern=${nhis}`, expected: 223 },

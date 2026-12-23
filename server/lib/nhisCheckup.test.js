@@ -4,12 +4,17 @@ import ExcelJS from "exceljs";
 import { handleNhisCheckupRequest } from "./nhisCheckupApi.js";
 import { createNhisStore } from "./nhisCheckupStore.js";
 import { getAssignmentId, CURRENT_SCHOOL_YEAR, CURRENT_SEMESTER } from "./staffDirectory.js";
+import { PRODUCTION_FIREBASE_PROJECT_ID } from "../../common/firebaseEnvironment.js";
+import { nhisReleaseEnvironment } from "../../common/nhisReleasePolicy.js";
+import { makeNhisDeferralXlsx } from "./nhisDeferralXlsx.js";
 
 const context = { APP_ENV: "qa", QA_FIREBASE_PROJECT_ID: "isolated-health-qa", NHIS_CHECKUP_QA_ENABLED: "true" };
 const time = "2026-11-25T03:00:00.000Z";
 const teacher = { uid: "teacher", staffId: "T1", roles: ["health_teacher"] };
 const clerk = { uid: "clerk", staffId: "C1", roles: ["staff"] };
 const staff = { uid: "staff", staffId: "S1", roles: ["staff"] };
+const approvedProduction = { VERCEL_ENV: "production", NHIS_CHECKUP_PRODUCTION_ENABLED: "true",
+  NHIS_CHECKUP_PRODUCTION_APPROVAL: "release-v1" };
 
 function fixture() {
   const records = new Map();
@@ -185,11 +190,82 @@ test("API fails closed before auth in production and checks trusted assignment o
     return res.code;
   }
   assert.equal(await call({ APP_ENV: "production", NHIS_CHECKUP_QA_ENABLED: "true" }, () => assert.fail()), 503);
+  for (const env of [{ VERCEL_ENV: "production" },
+    { ...approvedProduction, NHIS_CHECKUP_PRODUCTION_APPROVAL: "" },
+    { ...approvedProduction, NHIS_CHECKUP_PRODUCTION_ENABLED: "false" },
+    { ...approvedProduction, VERCEL_ENV: "preview" },
+    { ...approvedProduction, APP_ENV: "qa" },
+    { ...approvedProduction, VERCEL_ENV: undefined, APP_ENV: "production" }]) {
+    assert.equal(nhisReleaseEnvironment(env), null);
+    assert.equal(await call(env, () => assert.fail("Disabled service must not authenticate or read data")), 503);
+  }
+  assert.equal(nhisReleaseEnvironment(approvedProduction), "production");
   assert.equal(await call(context, () => ({ ok: false, status: 401 })), 401);
   assert.equal(await call(context, () => ({ ok: true, db, staffId: "S1", roles: ["training_admin"], submitter: { uid: "staff" } })), 403);
   assert.equal(await call(context, () => ({ ok: true, db, staffId: "S1", roles: ["staff"], submitter: { uid: "staff" } }),
     { action: "grant", roles: ["health_teacher"] }), 400);
   assert.throws(() => createNhisStore({ projectId: "sehwa-health-portal-v2" }, context));
+});
+
+test("approved production contract isolates the ledger and denies EDI preview writes and evidence linking", async () => {
+  const { db, records } = fixture();
+  assert.throws(() => createNhisStore(db, approvedProduction));
+  db.projectId = PRODUCTION_FIREBASE_PROJECT_ID;
+  assert.throws(() => createNhisStore(db, context));
+  const touched = new Set();
+  const base = db.collection;
+  db.collection = (name) => { touched.add(name); return base(name); };
+  const directory = async () => ({ directory: [teacher, clerk, staff].map(({ staffId }) =>
+    ({ staffId, name: `Synthetic ${staffId}`, employmentStatus: "재직" })) });
+  async function call(actor, query = {}, body) {
+    const res = { setHeader() {}, status(code) { this.code = code; return this; },
+      json(data) { this.data = data; }, send(data) { this.data = data; } };
+    await handleNhisCheckupRequest({ method: body ? "POST" : "GET", query: { calendarYear: 2026, ...query },
+      ...(body ? { body: { calendarYear: 2026, ...body } } : {}) }, res,
+    { context: approvedProduction, now: () => time, directory,
+      auth: async () => ({ ok: true, db, staffId: actor.staffId, roles: actor.roles, submitter: { uid: actor.uid } }) });
+    return res;
+  }
+  const change = (actor, action, revision, values, target = {}) =>
+    call(actor, {}, { action, expectedRevision: revision, requestId: `${action}-${revision}`, values, ...target });
+  const person = { staffId: staff.staffId };
+  const target = { staffId: clerk.staffId, targetUid: clerk.uid };
+  const edi = { asOf: "2026-11-25", state: "not_examined" };
+  records.set("nhis_records_qa/2026_S1", { revision: 99 });
+  records.set("nhis_grants_qa/clerk", { active: true, uid: clerk.uid, staffId: clerk.staffId, assignmentId: getAssignmentId(clerk.uid) });
+  assert.equal((await call(staff)).data.item, null);
+  assert.equal((await call(staff, { staffId: clerk.staffId })).code, 403);
+  assert.equal((await call({ ...staff, staffId: "NOT_IN_ROSTER" })).code, 403);
+  assert.equal((await call(staff, { scope: "management" })).code, 403);
+  assert.equal((await change(teacher, "edi", 0, edi, person)).code, 403);
+  assert.equal((await change(clerk, "edi", 0, edi, person)).code, 403);
+  assert.equal((await change(teacher, "settings", 0, {
+    survey: { start: "2026-01-01", end: "2026-03-31" }, yearEnd: { start: "2026-11-01", end: "2026-12-31" },
+  })).code, 200);
+  assert.equal((await change(teacher, "grant", 0, { confirmed: true }, target)).code, 200);
+  assert.equal((await change(clerk, "edi", 0, edi, person)).code, 200);
+  assert.equal((await change(staff, "yearEnd", 1, { choice: "defer_requested" })).code, 200);
+  assert.equal((await change(teacher, "deferral", 2, { state: "processing" }, person)).code, 403);
+  assert.equal((await change(clerk, "deferral", 2, { state: "processing" }, person)).code, 200);
+  assert.equal((await change(teacher, "evidence", 3, { submissionId: "synthetic" }, person)).code, 409);
+  records.get("nhis_records_production/2026_S1").evidence = { submissionId: "do-not-read" };
+  assert.equal((await call(staff)).data.item.evidenceState, "recheck_required");
+  assert.equal((await call(teacher, { scope: "evidence", ...person })).data.evidenceState, "recheck_required");
+  assert.equal((await call(clerk, { scope: "deferralExport" }, { range: "all" })).code, 200);
+  assert.equal((await change(teacher, "revoke", 1, { confirmed: true }, target)).code, 200);
+  assert.equal((await call(clerk, { scope: "management" })).code, 403);
+  assert.equal((await call(clerk, { scope: "deferralExport" }, { range: "all" })).code, 403);
+  assert.equal((await change(clerk, "ediCorrect", 3, { ...edi, state: "examined" }, person)).code, 403);
+  assert.equal(records.get("nhis_records_qa/2026_S1").revision, 99);
+  assert.deepEqual([...touched].sort(), ["nhis_grants_production", "nhis_records_production", "nhis_settings_production", "user_assignments"]);
+});
+
+test("deferral workbook auto filter spans all output rows, including header-only export", async () => {
+  for (const count of [0, 3, 105]) {
+    const book = new ExcelJS.Workbook();
+    await book.xlsx.load(await makeNhisDeferralXlsx(2026, Array.from({ length: count }, () => ({ name: "Synthetic" }))));
+    assert.equal(book.worksheets[0].autoFilter, `A1:G${count + 1}`);
+  }
 });
 
 test("deferral export enforces clerk delegation, canonical scope and literal XLSX cells", async () => {

@@ -1,8 +1,11 @@
 export const NHIS_PATH = "/firebase-checkups/nhis";
 
 export function nhisPreviewEnabled() {
-  return import.meta.env.VITE_NHIS_CHECKUP_QA_ENABLED === "true" &&
-    typeof __FIREBASE_RUNTIME_POLICY__ !== "undefined" && __FIREBASE_RUNTIME_POLICY__.environment === "qa";
+  if (typeof __FIREBASE_RUNTIME_POLICY__ === "undefined") return false;
+  if (__FIREBASE_RUNTIME_POLICY__.environment === "production") {
+    return typeof __NHIS_PRODUCTION_ENABLED__ !== "undefined" && __NHIS_PRODUCTION_ENABLED__ === true;
+  }
+  return __FIREBASE_RUNTIME_POLICY__.environment === "qa" && import.meta.env.VITE_NHIS_CHECKUP_QA_ENABLED === "true";
 }
 
 export function nhisCalendarYear() {

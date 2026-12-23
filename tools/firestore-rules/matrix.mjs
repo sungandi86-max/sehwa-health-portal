@@ -10,6 +10,7 @@ import { auditAssignments, runAudit } from "../../scripts/auditAssignmentsReadOn
 import { initializeApp as initAdmin, deleteApp } from "firebase-admin/app";
 import { getFirestore as adminFirestore } from "firebase-admin/firestore";
 import { createNhisStore } from "../../server/lib/nhisCheckupStore.js";
+import { verifyCurrentStaffSubmissionIdentity } from "../../server/lib/tbSubmissionGuard.js";
 import { getAssignmentId, CURRENT_SCHOOL_YEAR, CURRENT_SEMESTER } from "../../server/lib/staffDirectory.js";
 
 // Deliberately outside Node's default test discovery: npm test must not silently
@@ -35,10 +36,23 @@ test("NHIS Emulator: direct denial, roster, delegated transaction, correction an
   });
   const ref = db.doc("nhis_records_qa/2026_NS");
   try {
-    await db.doc(`user_assignments/${getAssignmentId(clerk.uid)}`).set({
-      uid: clerk.uid, staffId: clerk.staffId, active: true, roles: clerk.roles,
-      schoolYear: CURRENT_SCHOOL_YEAR, semester: CURRENT_SEMESTER,
-    });
+    const actorMap = new Map([teacher, clerk, staff].map((actor) => [actor.uid, actor]));
+    for (const actor of actorMap.values()) {
+      await db.doc(`user_assignments/${getAssignmentId(actor.uid)}`).set({
+        uid: actor.uid, staffId: actor.staffId, active: true, roles: actor.roles,
+        schoolYear: CURRENT_SCHOOL_YEAR, semester: CURRENT_SEMESTER,
+      });
+    }
+    for (const actor of actorMap.values()) {
+      const identity = await verifyCurrentStaffSubmissionIdentity({ headers: { authorization: `Bearer ${actor.uid}` } }, {
+        context: { APP_ENV: "qa", QA_FIREBASE_PROJECT_ID: PROJECT_ID },
+        auth: () => ({ verifyIdToken: async (token) => ({ uid: actorMap.get(token).uid }) }),
+        database: () => db,
+      });
+      assert.equal(identity.ok, true);
+      assert.equal(identity.staffId, actor.staffId);
+      assert.deepEqual(identity.roles, actor.roles);
+    }
     await assert.rejects(store.get(staff, { calendarYear: 2026, staffId: clerk.staffId }), { status: 403 });
     const { items } = await store.get(teacher, { calendarYear: 2026, scope: "management" },
       async () => [{ staffId: staff.staffId, employmentStatus: "재직", name: "fixture", department: "fixture" }]);
@@ -58,7 +72,8 @@ test("NHIS Emulator: direct denial, roster, delegated transaction, correction an
     assert.equal((await ref.collection("ediRounds").doc("2026-11-25").collection("corrections").doc("2").get()).data().state, "examined");
     for (const actor of [staff, clerk, teacher]) {
       const clientDb = environment.authenticatedContext(actor.uid).firestore();
-      for (const path of ["nhis_records_qa/2026_NS", "nhis_records_qa/2026_NS/history/1", "nhis_grants_qa/nhis-clerk", "nhis_settings_qa/2026"]) {
+      for (const path of ["nhis_records_qa/2026_NS", "nhis_records_qa/2026_NS/history/1", "nhis_grants_qa/nhis-clerk", "nhis_settings_qa/2026",
+        "nhis_records_production/2026_NS", "nhis_grants_production/nhis-clerk", "nhis_settings_production/2026"]) {
         await assertFails(getDoc(doc(clientDb, path)));
         await assertFails(setDoc(doc(clientDb, path), { synthetic: true }));
       }
@@ -73,7 +88,8 @@ test("NHIS Emulator: direct denial, roster, delegated transaction, correction an
       confirmedBy: teacher.staffId, confirmedAt: timestamp, evidenceSubmissionId: "nhis-receipt",
       evidenceSnapshot: { fileId: "private-fixture" } });
     await change(teacher, input("evidence", 2, { submissionId: "nhis-receipt" }, person));
-    const visible = await store.get(clerk, { scope: "evidence", calendarYear: 2026, ...person });
+    await assert.rejects(store.get(clerk, { scope: "evidence", calendarYear: 2026, ...person }), { status: 403 });
+    const visible = await store.get(teacher, { scope: "evidence", calendarYear: 2026, ...person });
     assert.deepEqual(visible, { evidenceState: "verified" });
     await receipt.update({ reviewState: "invalid" });
     const self = (await store.get(staff, { calendarYear: 2026 })).item;

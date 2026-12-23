@@ -1,4 +1,5 @@
 import { firebaseRuntimePolicy } from "../../common/firebaseEnvironment.js";
+import { nhisReleaseEnvironment } from "../../common/nhisReleasePolicy.js";
 import { validateFirestoreDb } from "../../common/firestoreResources.js";
 import { getAssignmentId, CURRENT_SCHOOL_YEAR, CURRENT_SEMESTER } from "./staffDirectory.js";
 
@@ -16,17 +17,19 @@ export class NhisError extends Error {
 
 export function createNhisStore(db, context) {
   const policy = firebaseRuntimePolicy(context);
-  if (policy.environment !== "qa" || context.NHIS_CHECKUP_QA_ENABLED !== "true") {
+  const environment = nhisReleaseEnvironment(context);
+  if (!environment) {
     fail(503, "공단검진 기능이 활성화되지 않았습니다.");
   }
   validateFirestoreDb(policy, db);
-  const collection = (name) => db.collection(`nhis_${name}_qa`);
+  const collection = (name) => db.collection(`nhis_${name}_${environment}`);
   const grantRef = (uid) => collection("grants").doc(uid);
   const read = (snap) => snap.exists ? snap.data() : null;
   const health = (actor) => actor.roles.includes("health_teacher");
   const enabledGrant = (grant, actor) => grant?.active === true && grant.staffId === actor.staffId && grant.uid === actor.uid
     && grant.assignmentId === getAssignmentId(actor.uid) && actor.roles.includes("staff");
   const manager = (actor, grant) => health(actor) || enabledGrant(grant, actor);
+  const mayWriteEdi = (actor, grant) => environment === "production" ? enabledGrant(grant, actor) : manager(actor, grant);
   const safe = (item) => item && ({
     calendarYear: item.calendarYear, staffId: item.staffId, revision: item.revision,
     survey: item.survey ?? null, edi: item.edi ?? null, yearEnd: item.yearEnd ?? null,
@@ -47,6 +50,8 @@ export function createNhisStore(db, context) {
   const activeAssignments = (snapshot) => snapshot.docs.map((doc) => ({ ...doc.data(), key: doc.id }))
     .filter((row) => row.active === true && row.schoolYear === CURRENT_SCHOOL_YEAR && row.semester === CURRENT_SEMESTER);
   async function evidenceState(reader, year, staffId, link) {
+    // Production evidence admission is deliberately unavailable until its document contract is approved.
+    if (environment === "production") return link ? "recheck_required" : "unlinked";
     if (!link) return "unlinked";
     try {
       return await verifiedEvidence(db, reader, year, staffId, link.submissionId) === link.approvalRevision
@@ -223,10 +228,11 @@ export function createNhisStore(db, context) {
       const staffId = self ? actor.staffId : input.staffId;
       if (self && input.staffId !== undefined && input.staffId !== actor.staffId) fail(403, "본인 기록만 응답할 수 있습니다.");
       if ((grantAction || settings || action === "evidence") && !health(actor)) fail(403, "보건교사 권한이 필요합니다.");
+      if (action === "evidence" && environment === "production") fail(409, "확인서 유형 검증 전에는 기존 확인서를 연결할 수 없습니다.");
       const edi = ["edi", "ediCorrect"].includes(action);
       if (edi || action === "deferral") {
         const grant = read(await grantRef(actor.uid).get());
-        if (!(edi ? manager(actor, grant) : enabledGrant(grant, actor))) fail(403, "EDI 처리 권한이 필요합니다.");
+        if (!(edi ? mayWriteEdi(actor, grant) : enabledGrant(grant, actor))) fail(403, "EDI 처리 권한이 필요합니다.");
       }
       if (grantAction) check(values.confirmed === true && id(input.targetUid) && input.targetUid !== actor.uid && id(staffId));
       if (!grantAction && !settings) check(id(staffId));
@@ -237,7 +243,7 @@ export function createNhisStore(db, context) {
       return db.runTransaction(async (tx) => {
         if (edi || action === "deferral") {
           const grant = read(await tx.get(grantRef(actor.uid)));
-          if (!(edi ? manager(actor, grant) : enabledGrant(grant, actor))) fail(403, "EDI 처리 권한이 필요합니다.");
+          if (!(edi ? mayWriteEdi(actor, grant) : enabledGrant(grant, actor))) fail(403, "EDI 처리 권한이 필요합니다.");
         }
         const receipt = ref.collection("requests").doc(`${actor.uid}.${requestId}`);
         const prior = read(await tx.get(receipt));

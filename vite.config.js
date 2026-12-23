@@ -2,6 +2,7 @@ import { defineConfig, loadEnv } from 'vite'
 import react from '@vitejs/plugin-react'
 import { firebaseRuntimePolicy } from './common/firebaseEnvironment.js'
 import { firebaseAuthRuntimePolicy } from './common/firebaseAuthPolicy.js'
+import { nhisReleaseEnvironment } from './common/nhisReleasePolicy.js'
 import accessRequestsHandler from './api/firebase/access-requests.js'
 import ensureTeamStaffHandler from './api/firebase/ensure-team-staff.js'
 import studentCareSyncHandler from './api/firebase/student-care-sync.js'
@@ -90,7 +91,8 @@ function viteEnvDevCompatibility(mode) {
 export default defineConfig(({ mode }) => {
   const context = { ...loadEnv(mode, process.cwd(), ''), ...process.env }
   return {
-    define: { __FIREBASE_RUNTIME_POLICY__: JSON.stringify(firebaseRuntimePolicy(context)), __FIREBASE_AUTH_POLICY__: JSON.stringify(firebaseAuthRuntimePolicy(context)) },
+    define: { __FIREBASE_RUNTIME_POLICY__: JSON.stringify(firebaseRuntimePolicy(context)), __FIREBASE_AUTH_POLICY__: JSON.stringify(firebaseAuthRuntimePolicy(context)),
+      __NHIS_PRODUCTION_ENABLED__: JSON.stringify(nhisReleaseEnvironment(context) === 'production') },
     plugins: [viteEnvDevCompatibility(mode), react()],
   }
 })
