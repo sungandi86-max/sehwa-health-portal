@@ -9,7 +9,8 @@ test("dashboard prioritizes six work tasks and compact quick navigation", () => 
   assert.match(page, /오늘 확인할 업무/);
   assert.match(page, /buildDashboardTaskCards/);
   assert.match(page, /QUICK_ACTIONS/);
-  assert.equal((page.match(/label: "(접수자료 검토|대상자별 제출 현황|건강검진 확인|연구부 연수 원본 점검|CPR 교육 관리|법정의무연수 보고서)"/g) || []).length, 6);
+  assert.equal((page.match(/label: "(접수자료 검토|대상자별 제출 현황|결핵검진 유형·경로 확인|연구부 연수 원본 점검|CPR 교육 관리|법정의무연수 보고서)"/g) || []).length, 6);
+  assert.ok(page.includes('label: "결핵검진 유형·경로 확인", href: "/firebase-admin/staff-submission-status?view=screening-types"'));
   assert.doesNotMatch(page, /MENU_GROUPS/);
   assert.doesNotMatch(page, /관리 메뉴/);
 });
@@ -24,7 +25,7 @@ test("dashboard loads one annual TB dataset and joins counts in memory", () => {
 test("dashboard keeps the optimized notification contract and limits visible rows", () => {
   assert.match(page, /compact maxItems=\{3\}/);
   assert.match(notifications, /notifications\.notifications\.slice\(0, maxItems\)/);
-  assert.match(notifications, /useAdminNotifications\(\{ user, enabled, includeAcknowledged: showAcknowledged \}\)/);
+  assert.match(notifications, /useAdminNotifications\(\{ user, enabled, mode, cursor: pages\.at\(-1\) \}\)/);
 });
 
 test("dashboard responsive layout uses two mobile columns and three desktop columns", () => {

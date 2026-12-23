@@ -68,7 +68,13 @@ test('latest receipt comparison preserves nanosecond ordering and Firestore docu
 });
 
 test('five reviewed composite indexes cover the actual executed filtered ordered queries without duplicates',()=>{
- const definitions=JSON.parse(readFileSync(new URL('../../firestore.indexes.json',import.meta.url),'utf8')).indexes;
+ const indexes=JSON.parse(readFileSync(new URL('../../firestore.indexes.json',import.meta.url),'utf8')).indexes;
+ const definitions=indexes.filter(index=>index.collectionGroup!=="items");
+ assert.deepEqual(indexes.filter(index=>index.collectionGroup==="items"),[{
+  collectionGroup:"items",queryScope:"COLLECTION",fields:[
+   {fieldPath:"read",order:"ASCENDING"},{fieldPath:"createdAt",order:"DESCENDING"},{fieldPath:"__name__",order:"DESCENDING"}
+  ]
+ }]);
  assert.equal(definitions.length,5);assert.equal(new Set(definitions.map(index=>JSON.stringify(index))).size,5);
  const used=new Set();
  for(const q of allQueries.filter(q=>q.conditions?.some(c=>c.kind==='order')&&q.conditions?.some(c=>c.kind==='where'))){

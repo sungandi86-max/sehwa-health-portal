@@ -28,13 +28,18 @@ function hasAdminRole(assignment) {
     && roles.some((role) => ADMIN_ROLES.has(role));
 }
 
-export async function verifyAdminRequestUser(req) {
+export async function verifyAdminRequestUser(req, authProvider = getFirebaseAdminAuth, dbProvider = getFirebaseAdminDb) {
   const header = req.headers.authorization || "";
   const idToken = header.startsWith("Bearer ") ? header.slice("Bearer ".length) : "";
   if (!idToken) return { ok: false, status: 401, message: "로그인이 필요합니다." };
 
-  const decodedToken = await getFirebaseAdminAuth().verifyIdToken(idToken);
-  const db = getFirebaseAdminDb();
+  let decodedToken;
+  try {
+    decodedToken = await authProvider().verifyIdToken(idToken);
+  } catch {
+    return { ok: false, status: 401, message: "로그인을 다시 확인해 주세요." };
+  }
+  const db = dbProvider();
   const assignmentSnapshot = await db
     .collection("user_assignments")
     .doc(`${decodedToken.uid}_${CURRENT_SCHOOL_YEAR}_${CURRENT_SEMESTER}`)
@@ -136,6 +141,7 @@ export async function notifyAdminPushSubscribers(event) {
     if (!createResult.created) return { ok: true, deduped: true, eventId };
 
     const recipientUids = await getAdminRecipientUids(db);
+    const recipients = new Map(recipientUids.map(uid => [uid, crypto.randomUUID()]));
     await Promise.all(recipientUids.map((uid) =>
       db
         .collection("admin_notification_inboxes")
@@ -145,6 +151,7 @@ export async function notifyAdminPushSubscribers(event) {
         .set({
           eventId,
           ...notification,
+          recipient: recipients.get(uid),
           read: false,
           createdAt: now,
           updatedAt: now,
@@ -156,10 +163,11 @@ export async function notifyAdminPushSubscribers(event) {
     let failureCount = 0;
 
     if (tokens.length > 0) {
-      const response = await getFirebaseAdminMessaging().sendEachForMulticast({
-        tokens,
+      const response = await getFirebaseAdminMessaging().sendEach(tokens.map(token => ({
+        token,
         data: {
           eventId,
+          recipient: recipients.get(tokenRefs.get(token).parent.parent.id),
           type: notification.type,
           title: notification.title,
           body: notification.body,
@@ -170,7 +178,7 @@ export async function notifyAdminPushSubscribers(event) {
             link: notification.destination,
           },
         },
-      });
+      })));
       successCount = response.successCount;
       failureCount = response.failureCount;
       await deactivateInvalidTokens(response, tokens, tokenRefs);
