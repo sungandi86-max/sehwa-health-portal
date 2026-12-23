@@ -1,5 +1,6 @@
 {
   "indexes": [
+    {"collectionGroup":"items","queryScope":"COLLECTION","fields":[{"fieldPath":"read","order":"ASCENDING"},{"fieldPath":"createdAt","order":"DESCENDING"},{"fieldPath":"__name__","order":"DESCENDING"}]},
     {"collectionGroup":"staff_submissions","queryScope":"COLLECTION","fields":[{"fieldPath":"status","order":"ASCENDING"},{"fieldPath":"submittedAt","order":"DESCENDING"},{"fieldPath":"__name__","order":"DESCENDING"}]},
     {"collectionGroup":"staff_submissions","queryScope":"COLLECTION","fields":[{"fieldPath":"itemId","order":"ASCENDING"},{"fieldPath":"submitter.uid","order":"ASCENDING"},{"fieldPath":"submittedAt","order":"DESCENDING"},{"fieldPath":"__name__","order":"DESCENDING"}]},
     {"collectionGroup":"staff_submissions","queryScope":"COLLECTION","fields":[{"fieldPath":"itemId","order":"ASCENDING"},{"fieldPath":"staffId","order":"ASCENDING"},{"fieldPath":"submittedAt","order":"DESCENDING"},{"fieldPath":"__name__","order":"DESCENDING"}]},

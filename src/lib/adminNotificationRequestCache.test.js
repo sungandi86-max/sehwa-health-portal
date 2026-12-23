@@ -50,3 +50,15 @@ test("forced foreground refresh bypasses TTL but shares an in-flight request", a
   assert.deepEqual(await foregroundRefresh, { request: 2 });
   assert.deepEqual(await customEventRefresh, { request: 2 });
 });
+
+test("invalidated pending response cannot replace the post-write result", async () => {
+  const cache = createAdminNotificationRequestCache();
+  let finish;
+  const old = cache.run("A", () => new Promise(resolve => { finish = resolve; }));
+  await Promise.resolve();
+  cache.invalidate("A");
+  assert.equal(await cache.run("A", () => 0, { force: true }), 0);
+  finish(33);
+  await old;
+  assert.equal(await cache.run("A", () => 33), 0);
+});

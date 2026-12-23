@@ -11,7 +11,7 @@ export function createAdminNotificationRequestCache({ ttlMs = 45_000, now = Date
     const request = Promise.resolve()
       .then(loader)
       .then((value) => {
-        cached.set(key, { value, fetchedAt: now() });
+        if (pending.get(key) === request) cached.set(key, { value, fetchedAt: now() });
         return value;
       })
       .finally(() => {
@@ -23,8 +23,10 @@ export function createAdminNotificationRequestCache({ ttlMs = 45_000, now = Date
   }
 
   function invalidate(key) {
-    if (key) cached.delete(key);
-    else cached.clear();
+    for (const map of [cached, pending]) {
+      if (key) map.delete(key);
+      else map.clear();
+    }
   }
 
   return { invalidate, run };

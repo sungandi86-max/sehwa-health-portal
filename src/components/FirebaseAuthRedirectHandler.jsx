@@ -4,6 +4,8 @@ import { useNavigate } from "react-router-dom";
 import { auth } from "../lib/firebase.js";
 import { handleAuthRedirectResult, hasPendingRedirectRoute } from "../lib/firebaseAuth.js";
 
+import { announceInboxChange, invalidateAdminNotificationCache, markAdminNotificationRead } from "../lib/adminNotifications.js";
+
 let hasHandledRedirectResult = false;
 const REDIRECT_READY_TIMEOUT_MS = 8000;
 
@@ -25,6 +27,33 @@ function waitForInitialAuthState() {
 
 export default function FirebaseAuthRedirectHandler({ onReady }) {
   const navigate = useNavigate();
+
+  useEffect(() => {
+    let previous = auth.currentUser;
+    const stop = onAuthStateChanged(auth, current => {
+      if (previous !== current) invalidateAdminNotificationCache();
+      previous = current;
+    });
+    const click = async event => {
+      const { type, eventId, recipient } = event.data || {};
+      if (type !== "admin-inbox-click" || !recipient || !/^[a-f0-9]{64}$/.test(eventId)) return;
+      event.ports[0]?.postMessage(true);
+      await auth.authStateReady();
+      const user = auth.currentUser;
+      if (!user) return;
+      try {
+        const result = await markAdminNotificationRead(user, eventId, recipient);
+        announceInboxChange(user, result.unreadCount);
+      } catch {
+        announceInboxChange(user);
+      }
+    };
+    navigator.serviceWorker?.addEventListener("message", click);
+    return () => {
+      stop();
+      navigator.serviceWorker?.removeEventListener("message", click);
+    };
+  }, []);
 
   useEffect(() => {
     if (hasHandledRedirectResult) {

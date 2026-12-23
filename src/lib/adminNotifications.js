@@ -4,6 +4,22 @@ import { createAdminNotificationRequestCache } from "./adminNotificationRequestC
 const ADMIN_PUSH_API_PATH = "/api/firebase/admin-push";
 const registrationPromises = new Map();
 const notificationRequests = createAdminNotificationRequestCache();
+let inboxCount = null;
+let inboxOwner = null;
+const listeners = new Set();
+export function subscribeInboxCount(listener) {
+  listeners.add(listener);
+  return () => listeners.delete(listener);
+}
+export function getInboxCount(user) {
+  return inboxOwner === user ? inboxCount : null;
+}
+export function publishInboxCount(user, count) {
+  if (user && auth.currentUser !== user) return;
+  inboxOwner = user;
+  inboxCount = count;
+  listeners.forEach(listener => listener());
+}
 const registrationCache = new Map();
 const REGISTRATION_CACHE_TTL_MS = 60_000;
 
@@ -38,6 +54,7 @@ function assertCurrentAdminUser(firebaseUser) {
 }
 
 async function requestAdminJson(path, firebaseUser, options = {}) {
+  assertCurrentAdminUser(firebaseUser);
   const idToken = await getIdToken(firebaseUser);
   const response = await fetch(path, {
     ...options,
@@ -79,24 +96,43 @@ async function getCurrentAdminPushToken() {
 }
 
 export async function fetchAdminNotifications(firebaseUser, options = {}) {
-  const includeAcknowledged = options.includeAcknowledged === true;
-  const cacheKey = `${firebaseUser?.uid || ""}:${includeAcknowledged ? "all" : "active"}`;
-  return notificationRequests.run(cacheKey, async () => {
-    const query = includeAcknowledged
-      ? "?action=listNotifications&includeAcknowledged=true"
-      : "?action=listNotifications";
-    const result = await requestAdminJson(`${ADMIN_PUSH_API_PATH}${query}`, firebaseUser);
-    return {
-      unreadCount: Number(result.unreadCount || 0),
-      notifications: Array.isArray(result.notifications) ? result.notifications : [],
-    };
-  }, { force: options.force === true });
+  const { mode = "active", cursor = "", force = false } = options;
+  const load = async () => {
+    const query = new URLSearchParams({ action: "listNotifications", mode, cursor });
+    const result = await requestAdminJson(ADMIN_PUSH_API_PATH + "?" + query, firebaseUser);
+    if (!Number.isSafeInteger(result.unreadCount) || !Array.isArray(result.notifications)) {
+      throw new Error("알림 응답을 확인할 수 없습니다.");
+    }
+    return result;
+  };
+  if (mode !== "active" || cursor) {
+    invalidateAdminNotificationCache(firebaseUser);
+    return load();
+  }
+  return notificationRequests.run(firebaseUser.uid, load, { force });
 }
 
-export function invalidateAdminNotificationCache(firebaseUser) {
-  const uid = firebaseUser?.uid || "";
-  notificationRequests.invalidate(`${uid}:active`);
-  notificationRequests.invalidate(`${uid}:all`);
+export function invalidateAdminNotificationCache(user) {
+  notificationRequests.invalidate(user?.uid);
+  if (!user) {
+    publishInboxCount(null, null);
+    registrationCache.clear();
+    registrationPromises.clear();
+  }
+}
+
+export function announceInboxChange(user, count) {
+  if (auth.currentUser?.uid !== user.uid) return;
+  invalidateAdminNotificationCache(user);
+  window.dispatchEvent(new CustomEvent("admin-notifications:changed", { detail: count }));
+  try { localStorage.setItem("admin-inbox-refresh", crypto.randomUUID()); } catch {}
+}
+
+export function markAllAdminNotificationsRead(user, requestId) {
+  return requestAdminJson(ADMIN_PUSH_API_PATH, user, {
+    method: "POST",
+    body: JSON.stringify({ action: "markAllNotificationsRead", requestId }),
+  });
 }
 
 export async function fetchAdminPushRegistrationStatus(firebaseUser) {
@@ -115,10 +151,10 @@ async function fetchAdminPushRegistrationStatusForToken(firebaseUser, token) {
   return { registered: result.registered === true };
 }
 
-export async function markAdminNotificationRead(firebaseUser, notificationId) {
+export async function markAdminNotificationRead(firebaseUser, notificationId, recipient) {
   return requestAdminJson(ADMIN_PUSH_API_PATH, firebaseUser, {
     method: "POST",
-    body: JSON.stringify({ action: "markNotificationRead", notificationId }),
+    body: JSON.stringify({ action: "markNotificationRead", notificationId, recipient }),
   });
 }
 
@@ -188,7 +224,9 @@ export async function ensureAdminPushTokenRegistered(firebaseUser, options = {})
   registrationPromises.set(registrationKey, registrationPromise);
   try {
     const result = await registrationPromise;
-    registrationCache.set(registrationKey, { value: result, checkedAt: Date.now() });
+    if (registrationPromises.get(registrationKey) === registrationPromise) {
+      registrationCache.set(registrationKey, { value: result, checkedAt: Date.now() });
+    }
     return result;
   } finally {
     if (registrationPromises.get(registrationKey) === registrationPromise) {
@@ -206,6 +244,7 @@ export async function subscribeToForegroundAdminNotifications(onNotification) {
 
   return onMessage(getMessaging(app), (payload) => {
     onNotification({
+      recipient: payload.data?.recipient,
       id: payload.data?.eventId || payload.messageId || "",
       type: payload.data?.type || "admin_notice",
       title: payload.notification?.title || payload.data?.title || "온라인 보건실 알림",

@@ -36,6 +36,7 @@ try {
       renotify: false,
       data: {
         eventId: data.eventId || "",
+        recipient: data.recipient || "",
         url,
       },
     });
@@ -81,14 +82,28 @@ self.addEventListener("notificationclick", (event) => {
 
   event.waitUntil(
     self.clients.matchAll({ type: "window", includeUncontrolled: true }).then((windows) => {
-      const targetUrl = new URL(path, self.location.origin).href;
-      const appWindow = windows.find((client) => new URL(client.url).origin === self.location.origin);
-
-      if (appWindow) {
-        return appWindow.navigate(targetUrl).then((client) => (client || appWindow).focus());
-      }
-
-      return self.clients.openWindow(targetUrl);
+      const target = new URL(path, self.location.origin);
+      const targetUrl = target.origin === self.location.origin ? target.href : self.location.origin;
+      const existing = windows.find(client => new URL(client.url).origin === self.location.origin);
+      const opened = existing ? existing.navigate(targetUrl) : self.clients.openWindow(targetUrl);
+      return opened.then(async client => {
+        if (!client) return;
+        await client.focus().catch(() => {});
+        const { eventId, recipient } = event.notification.data || {};
+        if (!eventId || !recipient) return;
+        // A newly navigated page may not yet have installed its listener.
+        for (let attempt = 0; attempt < 20; attempt++) {
+          const channel = new MessageChannel();
+          const received = new Promise(resolve => {
+            channel.port1.onmessage = () => resolve(true);
+            setTimeout(() => resolve(false), 400);
+          });
+          client.postMessage({ type: "admin-inbox-click", eventId, recipient }, [channel.port2]);
+          const accepted = await received;
+          channel.port1.close();
+          if (accepted) break;
+        }
+      });
     })
   );
 });
