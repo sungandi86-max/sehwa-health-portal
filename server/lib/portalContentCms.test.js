@@ -150,6 +150,16 @@ test("checkup administrator fields preserve safe pending and notice actions", as
   assert.throws(() => validateCmsInput({ ...item, fields: { ...item.fields, displayMode: "unknown" } }), CmsInputError);
 });
 
+test("checkup dates are only projected for currently public guidance", () => {
+  const item = { id: "checkup", type: "checkup", active: true, visible: true, sortOrder: 1,
+    startAt: "2026-12-20", endAt: "2026-12-22" };
+  const [visible] = cmsPublicItems([item], "checkup", new Date("2026-12-19T15:00:00Z"));
+  assert.equal(visible.startAt, item.startAt);
+  assert.equal(visible.endAt, item.endAt);
+  assert.deepEqual(cmsPublicItems([item], "checkup", new Date("2026-12-22T15:00:00Z")), []);
+  assert.deepEqual(cmsPublicItems([{ ...item, visible: false }], "checkup", new Date("2026-12-21T00:00:00Z")), []);
+});
+
 test("checkup public projection never exposes unsafe stored links", () => {
   const unsafe = { id: "checkup_unsafe", kind: "item", type: "checkup", title: "검진 안내", content: "내용",
     active: true, visible: true, sortOrder: 1, link: "javascript:alert(1)",

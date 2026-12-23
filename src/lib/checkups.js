@@ -1,5 +1,18 @@
 import { fetchPortalContent } from "./portalContent.js";
 
+export function isStudentCheckup({ title, target }) {
+  const audience = `${title || ""} ${target || ""}`;
+  return !audience.includes("교직원")
+    && /학생|[1-3]학년/.test(audience)
+    && /건강검진|결핵검진|소변검사/.test(audience);
+}
+
+export function hasOpenCheckupWindow(checkup, today) {
+  const { enabled, startAt, endAt } = checkup;
+  return enabled !== false && Boolean(startAt || endAt)
+    && (!startAt || today >= startAt) && (!endAt || today <= endAt);
+}
+
 function normalizeOrder(value) {
   const order = Number(value);
   return Number.isFinite(order) ? order : 999;

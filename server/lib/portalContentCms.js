@@ -61,6 +61,8 @@ function publicItem(record) {
       secondaryText: f.secondaryButtonLabel || "",
       secondaryAction: (f.secondaryAction || "").toLowerCase(), copyText: f.copyText || "",
       updateNotice: f.updateNotice || "",
+      ...(record.startAt ? { startAt: record.startAt } : {}),
+      ...(record.endAt ? { endAt: record.endAt } : {}),
     };
   }
   if (record.type === "notice") return {

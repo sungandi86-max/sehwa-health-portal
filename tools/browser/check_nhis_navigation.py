@@ -15,8 +15,43 @@ with sync_playwright() as tools, tools.chromium.launch(channel="chrome", headles
         page.goto(f"{base}/fixture/nhis?role=clerk&phase=autumn&links=1")
         expect(page.get_by_role("link", name="행정실 EDI 업무")).to_have_attribute("href", "/firebase-checkups/nhis?view=edi")
         page.goto(f"{base}/fixture/nhis?role=staff&phase=autumn&links=1")
-        expect(page.get_by_role("link", name="공단 건강검진 열기")).to_be_visible()
+        expect(page.get_by_role("link", name="신청 바로가기")).to_have_attribute("href", "/firebase-checkups/nhis#nhis-deferral")
         expect(page.get_by_role("link", name="행정실 EDI 업무")).to_have_count(0)
+        expect(page.get_by_text("미수검", exact=True)).to_have_count(0)
+        expect(page.get_by_role("link", name="학생 건강검진 안내 보기")).to_be_visible()
+        expect(page.get_by_role("link", name="학생 소변검사 안내 보기")).not_to_be_visible()
+        page.locator("summary").get_by_text("학생 소변검사", exact=True).click()
+        expect(page.get_by_role("link", name="학생 소변검사 안내 보기")).to_be_visible()
+        page.screenshot(path=str(out / f"nhis-checkups-entry-{width}.png"))
+        page.goto(f"{base}/fixture/nhis?role=staff&phase=spring&links=1")
+        expect(page.get_by_role("link", name="신청 바로가기")).to_have_count(0)
+        page.goto(f"{base}/fixture/nhis?role=staff&phase=autumn&status=1")
+        expect(page.get_by_text("미수검", exact=True)).to_be_visible()
+        expect(page.get_by_role("link", name="검진 계획 입력")).to_have_count(0)
+        expect(page.get_by_role("link", name="상세 현황 보기")).to_have_attribute("href", "/firebase-checkups/nhis")
+
+        def status_case(day, *, period=True, answered=True, open_now=False):
+            page.route("**/fixture-api/nhis?*", lambda route: route.fulfill(json={
+                "today": day, "window": {"survey": {"start": "2027-02-01", "end": "2027-03-31"} if period else None},
+                "capabilities": {"survey": open_now},
+                "item": {"ediState": "not_examined", "survey": {"plan": "nhis", "month": 5} if answered else None},
+            }))
+            page.goto(f"{base}/fixture/nhis?role=staff&phase=next&status=1")
+            expect(page.get_by_text("미수검", exact=True)).to_be_visible()
+            page.unroute("**/fixture-api/nhis?*")
+
+        status_case("2027-02-10", answered=False, open_now=True)
+        expect(page.get_by_role("link", name="검진 계획 입력")).to_have_attribute("href", "/firebase-checkups/nhis#nhis-survey")
+        status_case("2027-03-31", open_now=True)
+        expect(page.get_by_role("link", name="검진 계획 수정")).to_be_visible()
+        page.screenshot(path=str(out / f"nhis-status-card-{width}.png"))
+        status_case("2027-04-01")
+        expect(page.get_by_text("공단 일반건강검진 · 예정 5월", exact=True)).to_be_visible()
+        expect(page.get_by_role("link", name="검진 계획 수정")).to_have_count(0)
+        for day, period in [("2027-01-31", True), ("2027-02-10", False)]:
+            status_case(day, period=period)
+            expect(page.get_by_text("검진 계획 제출 완료")).to_have_count(0)
+            expect(page.get_by_role("link", name="검진 계획 수정")).to_have_count(0)
 
         page.goto(f"{base}/firebase-checkups/nhis?view=admin&role=staff&phase=autumn")
         expect(page.get_by_role("heading", name="나의 공단검진 현황")).to_be_visible()

@@ -152,14 +152,21 @@ function SelfPanel({ data, year, save, busy }) {
   const [plan, setPlan] = useState(item?.survey?.plan || "");
   const [eligibility, setEligibility] = useState(item?.survey?.eligibility || "");
   const requested = item?.yearEnd?.choice === "defer_requested";
+  const deferralSection = useRef(null);
+  const surveySection = useRef(null);
+  useEffect(() => {
+    const hash = globalThis.location?.hash;
+    if (hash === "#nhis-deferral") deferralSection.current?.focus();
+    if (hash === "#nhis-survey") surveySection.current?.focus();
+  }, []);
   const processingStatus = deferralLabels[item?.deferral?.state];
   const dates = { type: "date", min: today, max: `${year}-12-31` };
   const submit = (event, action, values) => {
     event.preventDefault();
     save(action, values(new FormData(event.currentTarget)), { expectedRevision: item?.revision || 0 });
   };
-  const survey = hasNhisEarlySurvey(year) && <section className={panel}>
-      <h2 className="font-semibold">연초 공단검진 계획</h2>
+  const survey = hasNhisEarlySurvey(year) && <section className={panel} id="nhis-survey" tabIndex={-1} ref={surveySection} aria-labelledby="nhis-survey-title">
+      <h2 className="font-semibold" id="nhis-survey-title">연초 공단검진 계획</h2>
       <p className="text-xs text-[#43556D]">{window?.survey ? `${window.survey.start} ~ ${window.survey.end}` : "조사 기간 미설정"}</p>
       {capabilities.survey ? <form className="space-y-3" onSubmit={(event) => submit(event, "survey", (f) => ({
         eligibility, plan: eligibility === "not_eligible" ? "undecided" : plan, month: f.get("month") ? Number(f.get("month")) : null,
@@ -177,8 +184,8 @@ function SelfPanel({ data, year, save, busy }) {
         </fieldset>
       </form> : <p className="text-sm text-[#43556D]">{periodReason(window?.survey, today)}</p>}
     </section>;
-  const yearEnd = <section className={panel}>
-      <h2 className="font-semibold">건강검진 유예 신청</h2>
+  const yearEnd = <section className={panel} id="nhis-deferral" tabIndex={-1} ref={deferralSection} aria-labelledby="nhis-deferral-title">
+      <h2 className="font-semibold" id="nhis-deferral-title">건강검진 유예 신청</h2>
       <p className="text-xs text-[#43556D]">{window?.yearEnd ? `${window.yearEnd.start} ~ ${window.yearEnd.end}` : "접수 기간 미설정"}</p>
       {requested ? <>
         <p className="text-sm font-semibold">신청 상태: {processingStatus || "유예 희망 접수 완료"}

@@ -3,7 +3,9 @@ import { Link } from "react-router-dom";
 import FirebaseStaffSubmissionAccessGate from "../components/FirebaseStaffSubmissionAccessGate.jsx";
 import HealthScreeningTypePanel from "../components/HealthScreeningTypePanel.jsx";
 import { PortalAction } from "../components/PortalSubpageLayout.jsx";
-import { NHIS_PATH, nhisPreviewEnabled } from "../lib/nhisCheckups.js";
+import { NHIS_PATH, nhisCalendarYear, nhisPreviewEnabled } from "../lib/nhisCheckups.js";
+import { useNhisSelf } from "../components/useNhisSelf.js";
+import { hasNhisEarlySurvey } from "../../common/nhisSurveyPolicy.js";
 import { isHealthScreeningTypeEnabledHost } from "../lib/healthScreeningTypes.js";
 import { FirebaseContentState, FirebaseV2PageShell } from "../components/FirebaseV2PageShell.jsx";
 import {
@@ -121,7 +123,51 @@ function NoticePanel({ title, description }) {
   );
 }
 
-function MySubmissionStatusContent({ assignment, displayName }) {
+const nhisPlan = { nhis: "공단 일반건강검진", combined: "개인 종합건강검진과 공단검진 병행",
+  already_examined: "올해 검진 완료", undecided: "미정" };
+const nhisDeferral = { processing: "행정실 처리 중", edi_processed: "공단 유예 처리 완료", closed_unprocessed: "미처리 종결" };
+const nhisOfficial = {
+  examined: ["completed", "수검 완료", "대상자 (공단 확인)"],
+  not_examined: ["incomplete", "미수검", "대상자 (공단 확인)"],
+  not_eligible: ["pending", "비대상", "비대상자 (공단 확인)"],
+  unknown: ["unknown", "미확인", "미확인"],
+};
+
+export function NhisStatusCard({ uid, year = nhisCalendarYear(), request }) {
+  const result = useNhisSelf(uid, year, request);
+  const data = result?.data;
+  const item = data?.item;
+  const [tone, official, target] = nhisOfficial[item?.ediState] || nhisOfficial.unknown;
+  const surveyPeriod = hasNhisEarlySurvey(year) ? data?.window?.survey : null;
+  const canEditPlan = Boolean(surveyPeriod && data.capabilities?.survey);
+  const survey = surveyPeriod && (canEditPlan || data.today > surveyPeriod.end) ? item?.survey : null;
+  const deferral = nhisDeferral[item?.deferral?.state] || (item?.yearEnd?.choice === "defer_requested" ? "유예 희망 접수 완료" : null);
+  return <article className="rounded-[12px] border border-[#DDEAE7] bg-white p-3 shadow-[var(--shh-soft-shadow)]">
+    <div className="flex flex-wrap items-center justify-between gap-2">
+      <h2 className="text-[15px] font-semibold text-[#102047]">{year}년 교직원 공단 건강검진</h2>
+      <div><PortalAction href={NHIS_PATH} variant="secondary">상세 현황 보기</PortalAction></div>
+    </div>
+    {data ? <dl className="mt-2 grid grid-cols-2 gap-3 rounded-lg border border-[#DDEAE7] bg-[#F7FBF9] p-3 text-sm sm:grid-cols-3">
+      <div><dt className="text-[#627083]">대상 여부</dt><dd className="mt-1 font-semibold">{target}</dd></div>
+      <div><dt className="text-[#627083]">공단 수검 여부</dt><dd className="mt-1"><StatusBadge status={tone} label={official} /></dd></div>
+      <div><dt className="text-[#627083]">공단 확인 기준일</dt><dd className="mt-1 font-semibold">{item?.edi?.asOf || "미확인"}</dd></div>
+      {(survey || canEditPlan) && <div className="col-span-full">
+        <dt className="text-[#627083]">검진 계획 {survey ? "제출 완료" : "미제출"}</dt>
+        {survey && <dd className="mt-1 font-semibold">{survey.eligibility === "not_eligible" ? "비대상" : nhisPlan[survey.plan] || "미정"}
+          {survey.month ? ` · 예정 ${survey.month}월` : ""}</dd>}
+        {canEditPlan && <dd className="mt-2 inline-flex"><PortalAction href={`${NHIS_PATH}#nhis-survey`} variant="secondary">
+          {survey ? "검진 계획 수정" : "검진 계획 입력"}
+        </PortalAction></dd>}
+      </div>}
+      {deferral && <div className="col-span-full"><dt className="text-[#627083]">유예 신청 현황</dt><dd className="mt-1 font-semibold">
+        {deferral}{item.deferral?.processedDate ? ` · ${item.deferral.processedDate}` : ""}
+      </dd></div>}
+    </dl> : <p className="mt-2 text-sm text-[#627083]" role="status">{result?.failed
+      ? "공단검진 현황을 불러오지 못했습니다." : "공단검진 현황을 불러오는 중입니다."}</p>}
+  </article>;
+}
+
+function MySubmissionStatusContent({ assignment, displayName, uid }) {
   const [overview, setOverview] = useState(null);
   const [state, setState] = useState({ status: "idle", message: "" });
   const eligibility = useMemo(() => getStaffSubmissionStatusEligibility(assignment), [assignment]);
@@ -189,7 +235,7 @@ function MySubmissionStatusContent({ assignment, displayName }) {
         displayName={displayName}
       >
         <NoticePanel title="현재 표시할 항목이 없습니다." description="현재 직책 기준으로 표시할 제출·이수 관리 항목이 없습니다." />
-        {nhisPreviewEnabled() && <div className="max-w-xs"><PortalAction href={NHIS_PATH} variant="secondary">공단 건강검진 열기</PortalAction></div>}
+        {nhisPreviewEnabled() && <NhisStatusCard uid={uid} />}
         {isHealthScreeningTypeEnabledHost(globalThis.location?.hostname) && <HealthScreeningTypePanel completionLabel="확인 필요" />}
       </FirebaseV2PageShell>
     );
@@ -204,7 +250,7 @@ function MySubmissionStatusContent({ assignment, displayName }) {
       displayName={displayName}
     >
       <SummaryRow overview={overview} />
-      {nhisPreviewEnabled() && <div className="max-w-xs"><PortalAction href={NHIS_PATH} variant="secondary">공단 건강검진 열기</PortalAction></div>}
+      {nhisPreviewEnabled() && <NhisStatusCard uid={uid} />}
       {isHealthScreeningTypeEnabledHost(globalThis.location?.hostname) && <HealthScreeningTypePanel completionLabel={overview?.items.find((item) => item.taskId === TB_SCREENING_TASK_ID)?.status === "completed" ? "완료" : ["incomplete", "pending"].includes(overview?.items.find((item) => item.taskId === TB_SCREENING_TASK_ID)?.status) ? "미완료" : "확인 필요"} />}
 
       {state.status === "success" && (
@@ -229,8 +275,8 @@ function MySubmissionStatusContent({ assignment, displayName }) {
 export default function MySubmissionStatusPage() {
   return (
     <FirebaseStaffSubmissionAccessGate>
-      {({ assignment, displayName }) => (
-        <MySubmissionStatusContent assignment={assignment} displayName={displayName} />
+      {({ assignment, displayName, user }) => (
+        <MySubmissionStatusContent assignment={assignment} displayName={displayName} uid={user.uid} />
       )}
     </FirebaseStaffSubmissionAccessGate>
   );

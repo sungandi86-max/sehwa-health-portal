@@ -1,6 +1,12 @@
 export const NHIS_PATH = "/firebase-checkups/nhis";
 export const NHIS_ADMIN_PATH = `${NHIS_PATH}?view=admin`;
 export const NHIS_EDI_PATH = `${NHIS_PATH}?view=edi`;
+export const NHIS_DEFERRAL_PATH = `${NHIS_PATH}#nhis-deferral`;
+
+export function openNhisDeferralWindow(data) {
+  const period = data?.window?.yearEnd;
+  return period?.start && period.end && data.today >= period.start && data.today <= period.end ? period : null;
+}
 
 export function nhisEntry(caps, entry) {
   if (entry === "admin" && caps?.health === true) return { mode: "management", role: "health", tab: "all", adminLayout: true };

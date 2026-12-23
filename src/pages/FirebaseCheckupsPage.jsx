@@ -1,4 +1,5 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { ChevronDown } from "lucide-react";
 import FirebaseStaffSubmissionAccessGate from "../components/FirebaseStaffSubmissionAccessGate.jsx";
 import { FirebaseContentState } from "../components/FirebaseV2PageShell.jsx";
 import {
@@ -11,35 +12,79 @@ import {
   PortalPageLayout,
   PortalTaskCard,
 } from "../components/PortalSubpageLayout.jsx";
-import { getActiveCheckups } from "../lib/checkups.js";
+import { getActiveCheckups, hasOpenCheckupWindow, isStudentCheckup } from "../lib/checkups.js";
 import { formatContentEndDate } from "../lib/contentVisibility.js";
-import { NHIS_EDI_PATH, NHIS_PATH, nhisCalendarYear, nhisPreviewEnabled, requestNhis } from "../lib/nhisCheckups.js";
+import { NHIS_EDI_PATH, NHIS_DEFERRAL_PATH, nhisPreviewEnabled, openNhisDeferralWindow } from "../lib/nhisCheckups.js";
+import { useNhisSelf } from "../components/useNhisSelf.js";
 
 function isExternalUrl(value) {
   return /^https?:\/\//i.test(String(value || "").trim());
 }
 
-export function NhisCheckupsEntry({ uid, request = requestNhis }) {
-  const [eligibleUid, setEligibleUid] = useState(null);
-  useEffect(() => {
-    if (!uid) return;
-    const controller = new AbortController();
-    request({ calendarYear: nhisCalendarYear() }, undefined, controller.signal).then((result) => {
-      if (!controller.signal.aborted) setEligibleUid(result.capabilities?.clerk === true ? uid : null);
-    }).catch(() => { if (!controller.signal.aborted) setEligibleUid(null); });
-    return () => controller.abort();
-  }, [uid, request]);
-  return <PortalTaskCard title="교직원 공단 건강검진" description="검진 계획·수검 확인·연말 유예 희망"
-    action={<div className="grid gap-2">
-      <PortalAction href={NHIS_PATH}>공단 건강검진 열기</PortalAction>
-      {uid && eligibleUid === uid && <PortalAction href={NHIS_EDI_PATH} variant="secondary">행정실 EDI 업무</PortalAction>}
-    </div>} />;
+export function NhisCheckupsEntry({ uid, request, year }) {
+  const data = useNhisSelf(uid, year, request)?.data;
+  const period = openNhisDeferralWindow(data);
+  return <>
+    {period && <section className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-[#DDEAE7] bg-white p-3">
+      <div>
+        <h2 className="text-sm font-semibold">건강검진 유예 신청</h2>
+        <p className="mt-1 text-sm text-[#627083]">{period.start} ~ {period.end}</p>
+      </div>
+      <div><PortalAction href={NHIS_DEFERRAL_PATH}>신청 바로가기</PortalAction></div>
+    </section>}
+    {data?.capabilities?.clerk === true && <div className="flex justify-start">
+      <PortalAction href={NHIS_EDI_PATH} variant="secondary">행정실 EDI 업무</PortalAction>
+    </div>}
+  </>;
+}
+
+function CheckupDisclosure({ title, active, children }) {
+  const details = useRef(null);
+  useEffect(() => { details.current.open = active; }, [active]);
+  return <details ref={details} className="group rounded-lg border border-[#DDEAE7] bg-white">
+    <summary className="flex min-h-11 cursor-pointer list-none items-center justify-between gap-2 px-3 py-2 text-sm font-semibold">
+      {title}<ChevronDown size={16} aria-hidden className="shrink-0 group-open:rotate-180" />
+    </summary>
+    <div className="border-t border-[#DDEAE7] p-3">{children}</div>
+  </details>;
+}
+
+function subscribeLiveCheckups(observer) {
+  let stopped = false;
+  let unsubscribe;
+  import("../lib/healthCheckPublicScheduleClient.js").then(({ subscribeHealthCheckSessions }) => {
+    if (!stopped) unsubscribe = subscribeHealthCheckSessions(observer);
+  }).catch(() => { if (!stopped) observer.onError(); });
+  return () => { stopped = true; unsubscribe?.(); };
+}
+
+export function StudentCheckupGroup({ checkups, onNotice, today, subscribe = subscribeLiveCheckups }) {
+  const [liveActive, setLiveActive] = useState(false);
+  useEffect(() => subscribe({
+    onData: (sessions, meta) => setLiveActive(!meta.fromCache && sessions.some((session) =>
+      session.status === "inProgress" || (session.status === "scheduled" && session.examDate === today))),
+    onError: () => setLiveActive(false),
+  }), [subscribe, today]);
+  return <section className="grid gap-2" aria-label="학생 검진·별도검사">
+    <h2 className="text-base font-semibold">학생 검진·별도검사</h2>
+    {checkups.map((checkup) => <CheckupDisclosure key={checkup.id}
+      title={checkup.title} active={hasOpenCheckupWindow(checkup, today)}>
+      {renderCheckup(checkup, onNotice, true)}
+    </CheckupDisclosure>)}
+    <CheckupDisclosure title="별도검사 일정·진행 현황" active={liveActive}>
+      <p className="mb-2 text-sm text-[#627083]">소변검사·결핵검진의 학급별 예정 시간과 현재 진행 순서를 확인합니다. 학생 개인별 검사 정보는 표시하지 않습니다.</p>
+      <PortalAction href="/firebase-checkups/live">일정·진행 현황 보기</PortalAction>
+    </CheckupDisclosure>
+  </section>;
 }
 
 export default function FirebaseCheckupsPage() {
   const [checkups, setCheckups] = useState([]);
   const [loadState, setLoadState] = useState({ status: "loading", message: "" });
   const [notice, setNotice] = useState(null);
+  const today = new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Seoul" }).format();
+  const studentCheckups = checkups.filter(isStudentCheckup);
+  const otherCheckups = checkups.filter((checkup) => !isStudentCheckup(checkup));
 
   useEffect(() => {
     let shouldIgnore = false;
@@ -90,17 +135,8 @@ export default function FirebaseCheckupsPage() {
               </>
             )}
           />
-          <section className="grid gap-3 md:grid-cols-2">
-            {nhisPreviewEnabled() && <NhisCheckupsEntry uid={user.uid} />}
-            <PortalTaskCard
-              badges={<PortalBadge tone="status">조회 전용</PortalBadge>}
-              title="별도검사 일정·진행 현황"
-              description="소변검사·결핵검진의 학급별 예정 시간과 현재 진행 순서를 확인합니다."
-              action={<PortalAction href="/firebase-checkups/live">일정·진행 현황 보기</PortalAction>}
-            >
-              <PortalInfoBox>학생 개인별 검사 정보는 표시하지 않습니다.</PortalInfoBox>
-            </PortalTaskCard>
-          </section>
+          {nhisPreviewEnabled() && <NhisCheckupsEntry uid={user.uid} />}
+          <StudentCheckupGroup checkups={studentCheckups} onNotice={setNotice} today={today} />
           {loadState.status !== "success" && (
             <FirebaseContentState
               status={loadState.status}
@@ -111,19 +147,42 @@ export default function FirebaseCheckupsPage() {
 
           {loadState.status === "success" && (
             <section className="grid gap-3 md:grid-cols-2">
-              {checkups.map((checkup) => (
-                <PortalTaskCard
-                  key={checkup.id}
-                  badges={(
+              {otherCheckups.map((checkup) => renderCheckup(checkup, setNotice))}
+            </section>
+          )}
+
+          {notice && (
+            <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#102047]/40 p-4">
+              <div className="w-full max-w-md rounded-[28px] border border-[#DDEAE7] bg-white p-6 shadow-[0_24px_80px_rgba(16,32,71,0.18)]">
+                <h2 className="text-xl font-semibold text-[#102047]">{notice.title}</h2>
+                <p className="mt-4 whitespace-pre-line text-sm font-medium leading-7 text-[#627083]">
+                  {notice.message || "추가 안내가 준비 중입니다."}
+                </p>
+                <button
+                  type="button"
+                  onClick={() => setNotice(null)}
+                  className="mt-5 inline-flex min-h-10 items-center rounded-[10px] bg-[#0D4EA6] px-5 py-2 text-sm font-semibold text-white focus:outline-none focus:ring-4 focus:ring-[#0D4EA6]/15"
+                >
+                  확인
+                </button>
+              </div>
+            </div>
+          )}
+        </PortalPageLayout>
+      )}
+    </FirebaseStaffSubmissionAccessGate>
+  );
+}
+
+function renderCheckup(checkup, setNotice, compact = false) {
+  const badges = (
                     <>
                       <PortalBadge tone="audience">{checkup.target || "전체"}</PortalBadge>
                       <PortalBadge tone="period">{formatContentEndDate(checkup)}</PortalBadge>
                       <PortalBadge tone="status">{checkup.scheduleStatus || checkup.status}</PortalBadge>
                     </>
-                  )}
-                  title={checkup.title || "제목 없는 검진 안내"}
-                  description={checkup.description}
-                  action={(
+  );
+  const actions = (
                     <div className="grid gap-2">
                       {isExternalUrl(checkup.linkUrl) && (
                         <PortalAction href={checkup.linkUrl} external>
@@ -161,8 +220,8 @@ export default function FirebaseCheckupsPage() {
                           <PortalAction disabled>링크 준비 중</PortalAction>
                         )}
                     </div>
-                  )}
-                >
+  );
+  const details = <>
                   {checkup.details.length > 0 && (
                     <PortalInfoBox>
                       <ul className="space-y-1.5">
@@ -175,30 +234,13 @@ export default function FirebaseCheckupsPage() {
                   {checkup.updateNotice && (
                     <PortalNoticeBox>{checkup.updateNotice}</PortalNoticeBox>
                   )}
-                </PortalTaskCard>
-              ))}
-            </section>
-          )}
-
-          {notice && (
-            <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#102047]/40 p-4">
-              <div className="w-full max-w-md rounded-[28px] border border-[#DDEAE7] bg-white p-6 shadow-[0_24px_80px_rgba(16,32,71,0.18)]">
-                <h2 className="text-xl font-semibold text-[#102047]">{notice.title}</h2>
-                <p className="mt-4 whitespace-pre-line text-sm font-medium leading-7 text-[#627083]">
-                  {notice.message || "추가 안내가 준비 중입니다."}
-                </p>
-                <button
-                  type="button"
-                  onClick={() => setNotice(null)}
-                  className="mt-5 inline-flex min-h-10 items-center rounded-[10px] bg-[#0D4EA6] px-5 py-2 text-sm font-semibold text-white focus:outline-none focus:ring-4 focus:ring-[#0D4EA6]/15"
-                >
-                  확인
-                </button>
-              </div>
-            </div>
-          )}
-        </PortalPageLayout>
-      )}
-    </FirebaseStaffSubmissionAccessGate>
-  );
+  </>;
+  if (compact) return <div className="space-y-3">
+    <div className="flex flex-wrap gap-2">{badges}</div>
+    {checkup.description && <p className="text-sm text-[#627083]">{checkup.description}</p>}
+    {details}
+    {actions}
+  </div>;
+  return <PortalTaskCard key={checkup.id} title={checkup.title || "제목 없는 검진 안내"}
+    description={checkup.description} badges={badges} action={actions}>{details}</PortalTaskCard>;
 }

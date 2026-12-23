@@ -1,10 +1,10 @@
 import Header from "../../src/components/Header.jsx";
 import { demoDates } from "./nhisDemoDates.js";
 import { NhisWorkspace } from "../../src/pages/FirebaseNhisCheckupsPage.jsx";
-import { NhisCheckupsEntry } from "../../src/pages/FirebaseCheckupsPage.jsx";
+import { NhisCheckupsEntry, StudentCheckupGroup } from "../../src/pages/FirebaseCheckupsPage.jsx";
 import Home from "../../src/pages/HomePage.jsx";
 import HealthPanel from "../../src/components/HealthScreeningTypeAdminPanel.jsx";
-import MyStatus from "../../src/pages/MySubmissionStatusPage.jsx";
+import MyStatus, { NhisStatusCard } from "../../src/pages/MySubmissionStatusPage.jsx";
 import TrainingAdmin from '../../src/pages/FirebaseTrainingAdminPage.jsx';
 import Submissions from '../../src/pages/FirebaseAdminSubmissionsPage.jsx';
 import Status from '../../src/pages/FirebaseSubmissionStatusPage.jsx';
@@ -44,6 +44,14 @@ const nhisFixtureRequest=async(query,body,signal)=>{
  if(!response.ok)throw Object.assign(new Error(data.message),{status:response.status});
  return data;
 };
+const fixtureCheckups = [
+ {id:'health',title:'학생 건강검진',details:[],startAt:'2026-12-20',endAt:'2026-12-22',linkUrl:'https://example.test/health'},
+ {id:'urine',title:'학생 소변검사',details:[],linkUrl:'https://example.test/urine'},
+];
+function subscribeFixtureChecks({onData}) {
+ onData([], {fromCache:false});
+ return () => {};
+}
 function NhisFixture() {
  const params=new URLSearchParams(location.search);
  const role=params.get('role')||'staff';
@@ -55,7 +63,12 @@ function NhisFixture() {
   <a href={link(role,'spring')}>연초 조사</a><a href={link(role,'autumn')}>연말 조사</a>
   <a href={link(role,'next')}>2027년 시연</a>
   {role==='clerk'&&phase==='autumn'&&<a href="/fixture-api/nhis-sample.pdf" download>합성 EDI PDF 다운로드</a>}
- </nav>{params.has('links') ? <NhisCheckupsEntry uid={role} request={nhisFixtureRequest} /> :
+ </nav>{params.has('links') ? <main className="mx-auto max-w-3xl space-y-3 px-3">
+  <NhisCheckupsEntry uid={role} year={phase==='next'?2027:2026} request={nhisFixtureRequest} />
+  <StudentCheckupGroup checkups={fixtureCheckups} today={demoDates[phase]} subscribe={subscribeFixtureChecks}/>
+ </main> : params.has('status') ? <main className="mx-auto max-w-3xl px-3">
+  <NhisStatusCard uid={role} year={phase==='next'?2027:2026} request={nhisFixtureRequest} />
+ </main> :
   <NhisWorkspace initialYear={phase==='next'?2027:2026} entry={params.get('view') || (role==='health'?'admin':role==='clerk'?'edi':null)} request={nhisFixtureRequest}/>}</>;
 }
 createRoot(document.getElementById('root')).render(<BrowserRouter><Header/><Routes>

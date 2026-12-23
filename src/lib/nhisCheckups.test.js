@@ -1,6 +1,17 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { filterNhisRoster, nextDeferralState, nhisEntry, summarizeNhisRoster } from "./nhisCheckups.js";
+import { filterNhisRoster, nextDeferralState, nhisEntry, openNhisDeferralWindow, summarizeNhisRoster } from "./nhisCheckups.js";
+
+test("deferral shortcut uses only the server date and the configured period", () => {
+  const period = { start: "2026-12-20", end: "2026-12-28" };
+  for (const today of [undefined, "2026-12-19", "2026-12-29"]) {
+    assert.equal(openNhisDeferralWindow({ today, window: { yearEnd: period }, capabilities: { yearEnd: true } }), null);
+  }
+  for (const today of [period.start, period.end]) {
+    assert.equal(openNhisDeferralWindow({ today, window: { yearEnd: period }, capabilities: { yearEnd: false } }), period);
+  }
+  assert.equal(openNhisDeferralWindow({ today: period.start, window: {} }), null);
+});
 
 test("deep links do not confer health-teacher or clerk access", () => {
   const clerk = { clerk: true };
