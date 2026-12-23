@@ -31,6 +31,18 @@ export async function handleNhisCheckupRequest(req, res, {
       || !access.roles?.some((role) => ["staff", "homeroom", "health_teacher", "admin"].includes(role))) {
       return error(403, "현재 교직원 연결이 필요합니다.");
     }
+    const actor = { uid, staffId: access.staffId, roles: access.roles };
+    const store = createNhisStore(access.db, context);
+    if (req.method === "POST" && req.query?.scope === "deferralExport") {
+      const exportInput = await readJsonBody(req, { maxBytes: 65536 });
+      const result = await store.deferralExport(actor, exportInput,
+        async () => (await directory({ allowInvalidEmploymentStatus: false })).directory);
+      const { makeNhisDeferralXlsx, nhisExportFilename, NHIS_XLSX_TYPE } = await import("./nhisDeferralXlsx.js");
+      const bytes = await makeNhisDeferralXlsx(result.year, result.entries);
+      res.setHeader("Content-Type", NHIS_XLSX_TYPE);
+      res.setHeader("Content-Disposition", `attachment; filename*=UTF-8''${encodeURIComponent(nhisExportFilename(result.year))}`);
+      return res.status(200).send(bytes);
+    }
     const input = req.method === "POST" ? await readJsonBody(req, { maxBytes: 4096 }) : req.query;
     const allowed = req.method === "POST"
       ? ["action", "calendarYear", "staffId", "targetUid", "requestId", "expectedRevision", "values"]
@@ -38,8 +50,6 @@ export async function handleNhisCheckupRequest(req, res, {
     if (!input || typeof input !== "object" || Array.isArray(input) || Object.keys(input).some((key) => !allowed.includes(key))) {
       return error(400, "공단검진 요청 값을 확인해 주세요.");
     }
-    const actor = { uid, staffId: access.staffId, roles: access.roles };
-    const store = createNhisStore(access.db, context);
     const result = req.method === "GET" ? await store.get(actor, input,
       async () => (await directory({ allowInvalidEmploymentStatus: false })).directory, now())
       : await store.change(actor, input, now(), async (staffId) => {

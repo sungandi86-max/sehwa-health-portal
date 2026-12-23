@@ -36,6 +36,7 @@ const nhisFixtureRequest=async(query,body,signal)=>{
  const params=new URLSearchParams({role:page.get('role')||'staff',phase:page.get('phase')||'spring',demo,...query});
  const response=await fetch(`/fixture-api/nhis?${params}`,{method:body?'POST':'GET',signal,
   ...(body?{headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}:{})});
+ if(query.scope==='deferralExport'&&response.ok)return response.blob();
  const data=await response.json();
  if(!response.ok)throw Object.assign(new Error(data.message),{status:response.status});
  return data;

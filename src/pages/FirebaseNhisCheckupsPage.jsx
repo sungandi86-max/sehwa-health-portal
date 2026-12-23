@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useState } from "react";
-import { Clipboard, Search } from "lucide-react";
+import { Clipboard, Download, Search } from "lucide-react";
 import { Navigate } from "react-router-dom";
 import FirebaseStaffSubmissionAccessGate from "../components/FirebaseStaffSubmissionAccessGate.jsx";
 import { PortalBackToHome, PortalPageHeader, PortalPageLayout } from "../components/PortalSubpageLayout.jsx";
 import { filterNhisRoster, nextDeferralState, nhisCalendarYear, nhisPreviewEnabled, requestNhis, summarizeNhisRoster } from "../lib/nhisCheckups.js";
 
-const ediLabels = { unknown: "공식 확인 없음", not_examined: "미수검", examined: "수검", not_eligible: "비대상" };
+const ediLabels = { unknown: "미확인", not_examined: "미수검", examined: "수검 완료", not_eligible: "비대상" };
 const eligibilityLabels = { eligible: "대상자", not_eligible: "비대상자", unsure: "잘 모르겠음" };
 const planLabels = { nhis: "공단 일반건강검진", combined: "개인 종합건강검진과 공단검진 병행",
   already_examined: "올해 검진 완료", undecided: "미정" };
@@ -17,6 +17,47 @@ const field = "min-h-11 w-full min-w-0 rounded-lg border border-[#CBDDDC] bg-whi
 const button = "inline-flex min-h-11 items-center justify-center gap-2 rounded-lg border border-[#CBDDDC] bg-white px-3 text-sm font-semibold text-[#0D4EA6] disabled:opacity-50";
 const primary = "min-h-11 rounded-lg bg-[#0D4EA6] px-4 text-sm font-semibold text-white disabled:opacity-50";
 const panel = "min-w-0 space-y-3 rounded-lg border border-[#DDEAE7] bg-white p-4";
+const officialStats = { eligible: ["검진 대상자", "eligible"], examined: ["수검 완료", "examined"],
+  notExamined: ["미수검", "not_examined"], unknown: ["대상·수검 여부 미확인", "unknown"] };
+const responseStats = { planned: ["검진 예정", "planned"], unanswered: ["미응답", "unanswered"], deferred: ["유예 신청 희망", "defer_requested"] };
+const exportRanges = { all: "전체 유예 희망자", pending: "처리 대기·진행", completed: "처리 완료", selected: "선택한 교직원" };
+const statusClasses = { green: "bg-[#EAF7EF] text-[#166534]", orange: "bg-[#FFF2E3] text-[#92400E]",
+  blue: "bg-[#EEF4FF] text-[#174B93]", gray: "bg-[#F2F4F7] text-[#475569]" };
+
+function localTime(value) {
+  return Number.isFinite(Date.parse(value)) ? new Date(value).toLocaleString("ko-KR", { timeZone: "Asia/Seoul" }) : "미확인";
+}
+
+function RosterValue({ label, item, value }) {
+  const tone = label === "수검" ? ({ examined: "green", not_examined: "orange", unknown: "gray" })[item.ediState]
+    : label === "예정" ? (value === "미등록" ? null : "blue")
+    : label === "유예" ? (item.deferral?.state === "edi_processed" ? "green" : item.yearEnd?.choice === "defer_requested" && !item.deferral ? "orange" : null)
+    : ["미응답", "미확인"].includes(value) ? "gray" : null;
+  return <span role="cell" className="min-w-0 break-words"><span className="mr-1 text-xs text-[#43556D] lg:hidden">{label}</span>
+    <span className={tone ? `inline-block max-w-full rounded px-1.5 py-0.5 font-semibold ${statusClasses[tone]}` : undefined}>{value || "없음"}</span>
+  </span>;
+}
+
+function RosterStats({ summary, active, select }) {
+  const group = (stats, title, cards) => <section className="space-y-2">
+    <h3 className="text-sm font-semibold">{title}</h3>
+    <div className={cards ? "grid grid-cols-2 gap-2 lg:grid-cols-4" : "flex flex-wrap gap-2"}>
+      {Object.entries(stats).map(([key, [label, value]]) => <button key={key} type="button"
+        onClick={() => select(value)} aria-pressed={active === value}
+        className={`min-h-11 min-w-0 rounded-lg border text-left text-sm ${cards ? "px-3 py-2" : "px-3"} ${active === value ? "border-[#0D4EA6] bg-[#EEF4FF]" : "border-[#DDEAE7] bg-white"}`}>
+        <span className={cards ? "block text-[#43556D]" : ""}>{label}</span>{" "}
+        <span className={cards ? "text-xl font-semibold text-[#102047]" : "font-semibold"}>{summary[key]}명</span>
+      </button>)}
+    </div>
+  </section>;
+  return <div className="space-y-3">
+    <h2 className="font-semibold">전체 교직원 현황</h2>
+    {group(officialStats, "공단검진 공식 확인", true)}
+    {group(responseStats, "교직원 본인 응답", false)}
+    <p className="text-sm text-[#43556D]">최종 EDI 기준일: {summary.asOf || "미확인"} · 갱신: {localTime(summary.updatedAt)}
+      {summary.rate !== null && ` · 공식 수검률: ${summary.rate}%`}</p>
+  </div>;
+}
 
 function Select({ label, options, placeholder = "선택", ...props }) {
   return <label className="min-w-0 space-y-1 text-sm font-medium"><span>{label}</span><select aria-label={label} className={field} {...props}>
@@ -134,12 +175,13 @@ function PeriodForm({ window, busy, save }) {
   </details>;
 }
 
-function GrantForm({ year, request, busy, save }) {
+export function NhisGrantForm({ year, request, busy, save, onDirectory, version }) {
   const [target, setTarget] = useState(null);
   const [notice, setNotice] = useState("");
   const [checking, setChecking] = useState(false);
   const [people, setPeople] = useState(null);
   const [search, setSearch] = useState("");
+  useEffect(() => { setPeople(null); setTarget(null); }, [version]);
   async function select(person) {
     setChecking(true); setNotice(""); setTarget(null);
     try {
@@ -152,7 +194,10 @@ function GrantForm({ year, request, busy, save }) {
   return <details className={panel}><summary className="min-h-10 cursor-pointer font-semibold">행정실 권한 관리</summary>
     <button type="button" className={button} disabled={busy || checking} onClick={async () => {
       setChecking(true); setNotice("");
-      try { setPeople(await request({ calendarYear: year, scope: "grantCandidates" })); }
+      try {
+        const result = await request({ calendarYear: year, scope: "grantCandidates" });
+        setPeople(result); onDirectory?.(result);
+      }
       catch (error) { setNotice(error.message); }
       finally { setChecking(false); }
     }}>담당자 명단 불러오기</button>
@@ -201,7 +246,7 @@ function RowDetail({ item, year, today, capabilities, request, busy, save, queue
     {error && <p role="alert">{error}</p>}
     {detail?.rounds?.length > 0 && <ul className="space-y-1 text-sm">{detail.rounds.map((round) =>
       <li key={round.asOf}>{round.asOf} · {ediLabels[round.state]}{round.latestCorrection && ` → ${ediLabels[round.latestCorrection.state]} (정정)`}</li>)}</ul>}
-    {tab === "edi" && <form onSubmit={(event) => {
+    {tab === "edi" && capabilities.clerk && <form onSubmit={(event) => {
       event.preventDefault(); const f = new FormData(event.currentTarget);
       queueEdi({ ...target, name: item.name, previous: item.edi, action: correction ? "ediCorrect" : "edi",
         values: { asOf: correction ? item.edi.asOf : f.get("asOf"), state: f.get("state") } });
@@ -221,13 +266,13 @@ function RowDetail({ item, year, today, capabilities, request, busy, save, queue
       <Input label="기존 확인서 접수 ID" name="submissionId" required maxLength={128} />
       <button className={button}>기존 승인 증빙 연결</button>
     </fieldset></form>}
-    {capabilities.clerk && item.deferral?.state === "processing" && <button type="button" className={button} disabled={busy}
-      onClick={() => save("deferral", { state: "closed_unprocessed" }, target)}>유예 미처리 종결</button>}
-    {item.deferral?.handledAt && <p className="text-sm">처리 담당: {item.deferral.handledByStaffId} · 처리 시각: {new Date(item.deferral.handledAt).toLocaleString("ko-KR", { timeZone: "Asia/Seoul" })}</p>}
+    {tab === "deferral" && capabilities.clerk && item.deferral?.state === "processing" && <button type="button" className={button} disabled={busy}
+      onClick={() => { if (globalThis.confirm(`${item.name}의 유예 신청을 미처리 종결하시겠습니까?`)) save("deferral", { state: "closed_unprocessed" }, target); }}>유예 미처리 종결</button>}
+    {item.deferral?.handledAt && <p className="text-sm">처리 담당: {item.handlerName || item.deferral.handledByStaffId} · 처리 시각: {localTime(item.deferral.handledAt)}</p>}
   </div>;
 }
 
-function Management({ data, year, request, busy, save, saveBatch, notify, tab, setTab }) {
+function Management({ data, capabilities: cap, staffPreview, year, request, busy, save, saveBatch, notify, tab, setTab }) {
   const [filter, setFilter] = useState("all");
   const [search, setSearch] = useState("");
   const [selected, setSelected] = useState([]);
@@ -237,6 +282,9 @@ function Management({ data, year, request, busy, save, saveBatch, notify, tab, s
   const [queued, setQueued] = useState([]);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
+  const [downloadRange, setDownloadRange] = useState("all");
+  const [deferralFilter, setDeferralFilter] = useState("all");
+  const [downloading, setDownloading] = useState(false);
   const load = useCallback(async (signal) => {
     setLoading(true); setError("");
     try {
@@ -264,48 +312,68 @@ function Management({ data, year, request, busy, save, saveBatch, notify, tab, s
     return () => controller.abort();
   }, [load]);
   const scope = tab === "deferral" ? items.filter((row) => row.yearEnd?.choice === "defer_requested") : items;
-  const visible = filterNhisRoster(scope, filter, search);
+  const visible = filterNhisRoster(scope, filter, search).filter((row) => tab !== "deferral" || deferralFilter === "all"
+    || deferralFilter === "pending" && Boolean(nextDeferralState(row))
+    || deferralFilter === "completed" && row.deferral?.state === "edi_processed");
   const shown = visible.slice(0, limit);
-  const chosen = visible.filter((row) => selected.includes(row.staffId) && nextDeferralState(row));
-  const cap = data.capabilities;
+  const selectedRows = visible.filter((row) => selected.includes(row.staffId));
+  const chosen = selectedRows.filter(nextDeferralState);
   const summary = !loading && !error ? summarizeNhisRoster(items) : null;
-  function switchTab(value) {
-    setTab(value); setOpened(""); setSelected([]); setFilter("all"); setLimit(20);
+  function switchTab(value, status = "all") {
+    setTab(value); setOpened(""); setSelected([]); setFilter(status); setLimit(20); setDeferralFilter("all"); setSearch("");
+  }
+  async function download() {
+    setDownloading(true);
+    try {
+      const blob = await request({ scope: "deferralExport" }, { calendarYear: year, range: downloadRange,
+        ...(downloadRange === "selected" ? { staffIds: selectedRows.map((row) => row.staffId) } : {}) });
+      const href = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = href; link.download = `${year}년_공단건강검진_유예신청현황.xlsx`;
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(href), 1000);
+    } catch (error) { notify(error.message, true); }
+    finally { setDownloading(false); }
   }
   return <>
-    {cap.health && <div className="grid gap-3 lg:grid-cols-2">
-      <PeriodForm window={data.window} busy={busy} save={save} />
-      <GrantForm year={year} request={request} busy={busy} save={save} />
-    </div>}
-    {summary && <section className={panel}>
-      <h2 className="font-semibold">전체 교직원 현황</h2>
-      <p className="text-sm">공단 확인: 대상자 {summary.eligible}명 · 수검 완료 {summary.examined}명 · 미수검 {summary.notExamined}명 · 대상·수검 여부 미확인 {summary.unknown}명</p>
-      <p className="text-sm">본인 응답: 검진 예정 {summary.planned}명 · 미응답 {summary.unanswered}명 · 유예 신청 희망 {summary.deferred}명</p>
-      <p className="text-xs">최근 EDI 기준일: {summary.asOf || "미확인"} · 공식 수검률: {summary.rate === null ? "동일 기준일의 전체 대상 확인 후 표시" : `${summary.rate}%`}</p>
-    </section>}
+    <h2 className="text-lg font-semibold">{cap.health ? "보건교사 검진 관리" : "행정실 EDI 업무"}</h2>
+    {staffPreview && <p className="text-sm text-[#43556D]">읽기 전용 미리보기</p>}
+    {summary && <RosterStats summary={summary} active={filter} select={(status) => switchTab("all", status)} />}
     <section className={panel}>
       <nav aria-label="공동 관리 업무" className="flex flex-wrap gap-2">
-        {Object.entries({ all: "전체 현황", edi: "EDI 현황 관리", deferral: "유예 신청 관리" }).map(([value, label]) =>
+        {Object.entries({ all: "전체 현황", ...(!cap.health ? { edi: "EDI 현황 관리" } : {}), deferral: cap.health ? "유예 처리 현황" : "유예 신청 관리" }).map(([value, label]) =>
           <button key={value} type="button" aria-pressed={tab === value} className={tab === value ? primary : button} disabled={busy}
             onClick={() => switchTab(value)}>{label}</button>)}
       </nav>
       <div className="flex flex-wrap items-center justify-between gap-2"><h2 className="font-semibold">교직원 수검 현황</h2>
-        <button type="button" className={button} onClick={async () => {
+        {cap.health && <button type="button" className={button} onClick={async () => {
           try {
             await navigator.clipboard.writeText(`${year}년 공단 건강검진 안내\n온라인 보건실의 공단 건강검진 메뉴에서 본인 응답과 EDI 확인 상태를 확인해 주세요. 유예 희망 응답은 공단 신청이 아닙니다.`);
             notify("개인정보가 없는 공통 안내문을 복사했습니다.");
           } catch { notify("안내문을 복사하지 못했습니다.", true); }
-        }}><Clipboard size={16} aria-hidden /> 안내문 복사</button>
+        }}><Clipboard size={16} aria-hidden /> 안내문 복사</button>}
       </div>
       <div className="grid gap-2 sm:grid-cols-2">
         <label className="space-y-1 text-sm font-medium"><span>교직원 검색</span><span className="flex items-center gap-2"><Search size={16} aria-hidden />
           <input className={field} value={search} onChange={(event) => { setSearch(event.target.value); setLimit(20); }} /></span></label>
-        <Select label="현황 필터" options={{ all: "전체", not_examined: "공식 미수검", unanswered: "연초 미응답", defer_requested: "유예 희망" }}
+        <Select label="현황 필터" options={{ all: "전체", ...Object.fromEntries([...Object.values(officialStats), ...Object.values(responseStats)].map(([label, value]) => [value, label])) }}
           placeholder={null} value={filter} onChange={(event) => { setFilter(event.target.value); setLimit(20); }} />
       </div>
       {summary && <p className="text-xs text-[#43556D]">전체 {items.length}명 · 검색 결과 {visible.length}명 · 현재 표시 {shown.length}명</p>}
       {tab === "deferral" && <p className="text-sm">처리 대기·진행 {scope.filter(nextDeferralState).length}명 · 처리 완료 {scope.filter((row) => row.deferral?.state === "edi_processed").length}명 · 미처리 종결 {scope.filter((row) => row.deferral?.state === "closed_unprocessed").length}명</p>}
-      {tab === "edi" && queued.length > 0 && <form className="space-y-2" onSubmit={(event) => {
+      {tab === "deferral" && <div className="grid items-end gap-2 sm:grid-cols-3">
+        <Select label="유예 처리 필터" options={{ all: "전체", pending: "처리 대기·진행", completed: "처리 완료" }} placeholder={null}
+          value={deferralFilter} onChange={(event) => { setDeferralFilter(event.target.value); setSelected([]); setLimit(20); }} />
+        {cap.clerk && <>
+          <Select label="엑셀 다운로드 범위" options={exportRanges} placeholder={null} value={downloadRange} onChange={(event) => setDownloadRange(event.target.value)} />
+          <button type="button" className={button} disabled={!summary || busy || downloading || (downloadRange === "selected" && !selectedRows.length)}
+            onClick={download}><Download size={16} aria-hidden /> 엑셀 다운로드</button>
+          <p className="text-sm text-[#43556D] sm:col-span-3">
+            {downloadRange === "selected" ? `현재 검색·필터에서 선택한 ${selectedRows.length}명` : `${exportRanges[downloadRange]} 전원 (화면 검색·필터와 별개)`} · 내부 업무용, 실제 EDI 신청과 별도
+          </p>
+        </>}
+      </div>}
+      {tab === "edi" && cap.clerk && queued.length > 0 && <form className="space-y-2" onSubmit={(event) => {
         event.preventDefault();
         saveBatch(queued);
       }}><h3 className="text-sm font-semibold">EDI 반영 전 확인 · {queued.length}명</h3>
@@ -329,9 +397,9 @@ function Management({ data, year, request, busy, save, saveBatch, notify, tab, s
         <label className="flex items-center gap-2 text-sm"><input type="checkbox" required /> 선택한 대상과 처리 결과 확인</label>
         <button className={primary}>처리 결과 기록</button>
       </fieldset></form>}
-      {tab === "deferral" && cap.clerk && visible.some(nextDeferralState) && <button type="button" className={button} disabled={busy}
-        onClick={() => setSelected(chosen.length === visible.filter(nextDeferralState).length ? [] : visible.filter(nextDeferralState).map((item) => item.staffId))}>
-        {chosen.length === visible.filter(nextDeferralState).length ? "전체 선택 해제" : "검색 결과 전체 선택"}</button>}
+      {tab === "deferral" && cap.clerk && visible.length > 0 && <button type="button" className={button} disabled={busy}
+        onClick={() => setSelected(selectedRows.length === visible.length ? [] : visible.map((item) => item.staffId))}>
+        {selectedRows.length === visible.length ? "전체 선택 해제" : "검색 결과 전체 선택"}</button>}
       {error && <p role="alert">{error}</p>}
       {loading && <p role="status">대상자를 불러오는 중입니다.</p>}
       {!loading && !visible.length && <p className="text-sm">조건에 해당하는 대상자가 없습니다.</p>}
@@ -342,7 +410,7 @@ function Management({ data, year, request, busy, save, saveBatch, notify, tab, s
         {shown.map((item) => <div key={item.staffId} role="rowgroup" className="my-2 rounded-lg border border-[#DDEAE7] p-2 lg:my-0 lg:rounded-none lg:border-0">
         <div role="row" className="grid grid-cols-2 items-center gap-2 text-sm lg:grid-cols-[1fr_1fr_1fr_1.25fr_1fr_1fr_1fr_auto]">
           <div role="cell" className="flex min-w-0 items-center gap-2 font-semibold">
-            {tab === "deferral" && cap.clerk && nextDeferralState(item) && <input type="checkbox" aria-label={`${item.name || item.staffId} 유예 처리 선택`}
+            {tab === "deferral" && cap.clerk && <input type="checkbox" aria-label={`${item.name || item.staffId} 유예 처리 선택`}
               checked={selected.includes(item.staffId)} onChange={(event) => setSelected((current) => event.target.checked
                 ? [...current, item.staffId] : current.filter((id) => id !== item.staffId))} />}
             <span className="min-w-0 break-words">{item.name || item.staffId}</span>
@@ -350,7 +418,7 @@ function Management({ data, year, request, busy, save, saveBatch, notify, tab, s
           {Object.entries({ 부서: item.department, 대상: item.ediState === "not_eligible" ? "비대상자" : ["examined", "not_examined"].includes(item.ediState) ? "대상자" : eligibilityLabels[item.eligibilityState] || "미확인",
             계획: item.eligibilityState === "not_eligible" ? "비대상" : planLabels[item.planState] || "미응답", 수검: ediLabels[item.ediState],
             예정: plannedTime(item), 유예: deferralLabels[item.deferral?.state] || (item.yearEnd?.choice === "defer_requested" ? "신청 희망" : "") }).map(([label, value]) =>
-            <span key={label} role="cell" className="min-w-0 break-words"><span className="mr-1 text-xs text-[#43556D] lg:hidden">{label}</span>{value || "없음"}</span>)}
+            <RosterValue key={label} label={label} item={item} value={value} />)}
           <div role="cell"><button type="button" className={button} aria-expanded={opened === item.staffId}
             onClick={() => setOpened(opened === item.staffId ? "" : item.staffId)}>{opened === item.staffId ? "닫기" : "상세 보기"}</button></div>
         </div>
@@ -359,18 +427,26 @@ function Management({ data, year, request, busy, save, saveBatch, notify, tab, s
       </div>)}</div>
       {shown.length < visible.length && <button type="button" className={button} onClick={() => setLimit(limit + 20)}>대상자 더 보기</button>}
     </section>
+    {cap.health && <section className="space-y-2" aria-label="공단검진 설정">
+      <PeriodForm window={data.window} busy={busy} save={save} />
+      <NhisGrantForm year={year} request={request} busy={busy} save={save} />
+    </section>}
   </>;
 }
 
 export function NhisWorkspace({ initialYear = nhisCalendarYear(), initialMode = "self", request = requestNhis }) {
   const [year, setYear] = useState(initialYear);
   const [mode, setMode] = useState(initialMode);
+  const [workRole, setWorkRole] = useState(null);
   const [tab, setTab] = useState("all");
   const [data, setData] = useState(null);
   const [version, setVersion] = useState(0);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState(null);
   const notify = (message, error = false) => setNotice({ message, error });
+  const caps = data?.capabilities;
+  const role = workRole === "health" && caps?.health ? "health" : workRole === "clerk" && caps?.clerk ? "clerk"
+    : workRole === "preview" && caps?.health && !caps.clerk ? "preview" : caps?.health ? "health" : "clerk";
   useEffect(() => {
     const controller = new AbortController();
     request({ calendarYear: year }, undefined, controller.signal).then((result) => {
@@ -414,17 +490,24 @@ export function NhisWorkspace({ initialYear = nhisCalendarYear(), initialMode = 
       <Select label="검진 연도" options={Object.fromEntries([initialYear + 1, initialYear, initialYear - 1, initialYear - 2].map((n) => [n, `${n}년`]))}
         placeholder={null} value={year} disabled={busy} onChange={(e) => { setYear(Number(e.target.value)); setData(null); setNotice(null); }} />
       <button type="button" className={button} disabled={busy} onClick={reload}>새로고침</button>
-      {data?.capabilities.management && <nav aria-label="공단검진 보기" className="flex flex-wrap gap-2">
-        {Object.entries({ self: "나의 검진", management: "공동 관리" }).map(([value, label]) =>
-          <button key={value} type="button" aria-pressed={mode === value} disabled={busy} className={mode === value ? primary : button}
-            onClick={() => setMode(value)}>{label}</button>)}
+      {caps?.management && <nav aria-label="공단검진 보기" className="flex flex-wrap gap-2">
+        {Object.entries({ self: "나의 검진", ...(caps.health ? { health: "보건교사 관리" } : {}),
+          ...(caps.clerk ? { clerk: "행정실 EDI" } : mode === "management" ? { preview: "행정실 화면 미리보기" } : {}) }).map(([value, label]) => {
+          const active = value === "self" ? mode === value : mode === "management" && role === value;
+          return <button key={value} type="button" aria-pressed={active} disabled={busy} className={active ? primary : button}
+            onClick={() => {
+              setMode(value === "self" ? "self" : "management");
+              setWorkRole(value); setTab("all");
+            }}>{label}</button>;
+        })}
       </nav>}
     </div>
     {notice && <p role={notice.error ? "alert" : "status"} className="break-words rounded-lg border border-[#CBDDDC] bg-white p-3 text-sm">{notice.message}</p>}
     {!data && !notice && <p role="status">공단검진 정보 조회 중</p>}
     {data && mode === "self" && <SelfPanel key={`${year}-${version}`} data={data} year={year} busy={busy} save={save} />}
-    {data?.capabilities.management && mode === "management" &&
-      <Management key={`${year}-${version}`} data={data} year={year} request={request} busy={busy} save={save} saveBatch={saveBatch} notify={notify} tab={tab} setTab={setTab} />}
+    {caps?.management && mode === "management" &&
+      <Management key={`${year}-${version}-${role}`} data={data} capabilities={{ health: role === "health", clerk: role === "clerk" && caps.clerk }}
+        staffPreview={role === "preview"} year={year} request={request} busy={busy} save={save} saveBatch={saveBatch} notify={notify} tab={tab} setTab={setTab} />}
   </PortalPageLayout>;
 }
 

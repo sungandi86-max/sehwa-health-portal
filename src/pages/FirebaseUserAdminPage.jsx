@@ -16,6 +16,8 @@ import {
   validateAssignmentDraft,
 } from "../lib/userAssignmentsAdmin.js";
 import { getStaffDirectory, linkStaffIdToAssignment } from "../lib/staffIdLinking.js";
+import { nhisCalendarYear, nhisPreviewEnabled, requestNhis } from "../lib/nhisCheckups.js";
+import { NhisGrantForm } from "./FirebaseNhisCheckupsPage.jsx";
 
 const FILTER_LABELS = {
   all: "전체",
@@ -342,6 +344,7 @@ function UserAssignmentCard({
   onCheckDeletion,
   onDeactivateUser,
   onDeleteUser,
+  nhisDuty,
 }) {
   const [isEditing, setIsEditing] = useState(false);
   const [draft, setDraft] = useState(() => createDraft(user, schoolYear, semester));
@@ -434,6 +437,9 @@ function UserAssignmentCard({
           )}
           <div className="mt-2">
             <RoleBadges roles={assignment?.roles} />
+            {nhisDuty && <p className="mt-2 text-sm text-[#3154A3]">
+              추가 업무 권한: 행정실 EDI 담당자{nhisDuty.effective && !user.disabled && assignment?.active && assignment.staffId === nhisDuty.staffId ? "" : " (계정 연결 확인 필요)"}
+            </p>}
           </div>
         </div>
 
@@ -775,6 +781,42 @@ function FirebaseUserAdminContent({ user, displayName }) {
   const [loadState, setLoadState] = useState({ status: "idle", message: "" });
   const [actionState, setActionState] = useState({ status: "idle", message: "" });
   const [pendingId, setPendingId] = useState("");
+  const [nhis, setNhis] = useState(null);
+  const [nhisVersion, setNhisVersion] = useState(0);
+  const [nhisBusy, setNhisBusy] = useState(false);
+  const [nhisNotice, setNhisNotice] = useState(null);
+  const nhisYear = nhisCalendarYear();
+  const currentTerm = Number(schoolYear) === CURRENT_SCHOOL_YEAR && Number(semester) === CURRENT_SEMESTER;
+
+  useEffect(() => {
+    if (!nhisPreviewEnabled() || !currentTerm || loadState.status !== "success") return;
+    let controller;
+    async function refresh() {
+      controller?.abort();
+      controller = new AbortController();
+      const { signal } = controller;
+      try {
+        const { capabilities } = await requestNhis({ calendarYear: nhisYear }, undefined, signal);
+        const result = capabilities.health ? await requestNhis({ calendarYear: nhisYear, scope: "grantCandidates" }, undefined, signal) : null;
+        if (!signal.aborted) setNhis(result);
+      } catch {
+        if (!signal.aborted) setNhis(null);
+      }
+    }
+    void refresh();
+    window.addEventListener("focus", refresh);
+    return () => { controller?.abort(); window.removeEventListener("focus", refresh); };
+  }, [currentTerm, nhisYear, nhisVersion, loadState.status]);
+
+  async function saveNhisDuty(action, values, target) {
+    setNhisBusy(true);
+    try {
+      await requestNhis({}, { calendarYear: nhisYear, action, values, ...target, requestId: crypto.randomUUID() });
+      setNhisNotice({ message: "행정실 EDI 담당 권한을 반영했습니다." });
+      setNhisVersion((value) => value + 1);
+    } catch (error) { setNhisNotice({ message: error.message, error: true }); }
+    finally { setNhisBusy(false); }
+  }
 
   const yearOptions = useMemo(() => {
     return [CURRENT_SCHOOL_YEAR - 1, CURRENT_SCHOOL_YEAR, CURRENT_SCHOOL_YEAR + 1];
@@ -1056,6 +1098,11 @@ function FirebaseUserAdminContent({ user, displayName }) {
       </section>
 
       <CopyTermPanel schoolYear={schoolYear} semester={semester} onCopied={loadUsers} />
+      {currentTerm && nhis && <section aria-label="추가 업무 권한" className="space-y-2">
+        <NhisGrantForm year={nhisYear} request={requestNhis} busy={nhisBusy} save={saveNhisDuty}
+          onDirectory={setNhis} version={nhisVersion} />
+        {nhisNotice && <p role={nhisNotice.error ? "alert" : "status"} className="text-sm">{nhisNotice.message}</p>}
+      </section>}
 
       <section className="space-y-4">
         {loadState.status === "success" &&
@@ -1076,6 +1123,7 @@ function FirebaseUserAdminContent({ user, displayName }) {
               onCheckDeletion={handleCheckDeletion}
               onDeactivateUser={handleDeactivateUser}
               onDeleteUser={handleDeleteUser}
+              nhisDuty={currentTerm && nhis?.assigned.find((entry) => entry.targetUid === userItem.uid)}
             />
           ))}
 

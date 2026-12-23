@@ -1,3 +1,5 @@
+import { makeNhisDeferralXlsx, nhisDeferralInScope, nhisExportFilename, NHIS_XLSX_TYPE } from "../../server/lib/nhisDeferralXlsx.js";
+
 const sessions = new Map();
 const phases = {
   spring: "2026-02-10",
@@ -20,6 +22,7 @@ function createFixture() {
     return { staffId, name: `합성 교직원 ${index + 1}`, department: ["연구부", "교무부", "행정실"][index % 3],
       position: index % 3 === 2 ? "행정 담당" : "교사", revision: 1, eligibilityState, ediState, yearEnd,
       edi: ediState === "unknown" ? null : { state: ediState, asOf: "2026-11-10" },
+      ediUpdatedAt: ediState === "unknown" ? null : "2026-11-10T03:00:00Z",
       surveyResponseState: kind === 3 ? "unanswered" : "answered", planState: kind === 3 ? "unanswered" : plan,
       survey: kind === 3 ? null : { eligibility: eligibilityState, plan, month: kind === 4 ? 12 : null },
       evidenceState: kind === 0 ? "verified" : "unlinked",
@@ -60,7 +63,7 @@ export async function nhisFixtureMiddleware(req, res, next) {
   const self = rowOf(selfId);
   const projected = (row) => {
     if (phase !== "spring") return row;
-    return { ...row, edi: null, ediState: "unknown", yearEnd: null, deferral: null, evidenceState: "unlinked" };
+    return { ...row, edi: null, ediState: "unknown", ediUpdatedAt: null, yearEnd: null, deferral: null, evidenceState: "unlinked" };
   };
   const open = (period) => period.start <= today && today <= period.end;
   const denied = () => send(403, { message: "이 시연 역할에는 처리 권한이 없습니다." });
@@ -78,7 +81,7 @@ export async function nhisFixtureMiddleware(req, res, next) {
     if (scope === "grantCandidates" || scope === "grant") {
       if (!health) return denied();
       if (scope === "grantCandidates") return send(200, { items: candidates,
-        assigned: candidates.filter((row) => grants.get(row.staffId)?.active).map((row) => ({ ...row, ...grants.get(row.staffId) })) });
+        assigned: candidates.filter((row) => grants.get(row.staffId)?.active).map((row) => ({ ...row, ...grants.get(row.staffId), effective: true })) });
       const row = candidates.find((item) => item.staffId === query.get("staffId") && item.targetUid === query.get("targetUid"));
       if (!row) return denied();
       return send(200, { grant: { active: false, revision: 0, ...grants.get(row.staffId), canGrant: row.canGrant } });
@@ -101,7 +104,20 @@ export async function nhisFixtureMiddleware(req, res, next) {
     let body = "";
     for await (const chunk of req) {
       body += chunk;
-      if (body.length > 4096) return send(413, {});
+      if (body.length > (scope === "deferralExport" ? 65536 : 4096)) return send(413, {});
+    }
+    if (scope === "deferralExport") {
+      if (!clerk) return denied();
+      const { calendarYear, range, staffIds } = JSON.parse(body);
+      if (calendarYear !== 2026 || !["all", "pending", "completed", "selected"].includes(range) ||
+        (range === "selected" && (!Array.isArray(staffIds) || !staffIds.length || new Set(staffIds).size !== staffIds.length))) return send(400, {});
+      const entries = roster.map(projected).filter((row) => nhisDeferralInScope(row, range)
+        && (range !== "selected" || staffIds.includes(row.staffId)));
+      if (range === "selected" && entries.length !== staffIds.length) return conflict();
+      const bytes = await makeNhisDeferralXlsx(calendarYear, entries.map((row) => ({ ...row, requestedDate: row.yearEnd?.requestedDate || "2026-11-15" })));
+      res.setHeader("Content-Type", NHIS_XLSX_TYPE);
+      res.setHeader("Content-Disposition", `attachment; filename*=UTF-8''${encodeURIComponent(nhisExportFilename(calendarYear))}`);
+      return res.end(bytes);
     }
     const { action, values, expectedRevision, staffId, targetUid, requestId } = JSON.parse(body);
     if ((["settings", "grant", "revoke", "evidence"].includes(action) && !health)
@@ -124,14 +140,14 @@ export async function nhisFixtureMiddleware(req, res, next) {
         Object.assign(row, { survey: values, eligibilityState: values.eligibility, planState: values.plan, surveyResponseState: "answered" });
       } else if (action === "yearEnd") {
         if (row.ediState !== "not_examined" || row.deferral) return conflict();
-        row.yearEnd = values;
+        row.yearEnd = { ...values, requestedDate: today };
       } else if (action === "edi" || action === "ediCorrect") {
         const old = row.edi;
         if ((old?.asOf && values.asOf < old.asOf) || (action === "edi" && old?.asOf === values.asOf)
           || (action === "ediCorrect" && (old?.asOf !== values.asOf || old.state === values.state))) return conflict();
         const history = rounds.get(staffId) ?? (old ? [old] : []);
         rounds.set(staffId, action === "edi" ? [values, ...history] : [{ ...history[0], latestCorrection: values }, ...history.slice(1)]);
-        Object.assign(row, { edi: values, ediState: values.state });
+        Object.assign(row, { edi: values, ediState: values.state, ediUpdatedAt: `${today}T03:00:00Z` });
       } else if (action === "evidence") row.evidenceState = "verified";
       else if (action === "deferral") {
         if (row.yearEnd?.choice !== "defer_requested" || (row.deferral ? row.deferral.state !== "processing" || values.state === "processing" : values.state !== "processing")) return conflict();

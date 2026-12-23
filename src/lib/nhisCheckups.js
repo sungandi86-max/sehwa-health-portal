@@ -19,6 +19,8 @@ export async function requestNhis(query = {}, body, signal) {
     headers: { Authorization: `Bearer ${token}`, ...(body ? { "Content-Type": "application/json" } : {}) },
     ...(body ? { body: JSON.stringify(body) } : {}),
   });
+  if (query.scope === "deferralExport" && response.ok &&
+    response.headers.get("Content-Type")?.includes("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")) return response.blob();
   const data = await response.json().catch(() => null);
   if (!response.ok || data?.ok !== true) {
     throw Object.assign(new Error(data?.message || "공단검진 요청을 처리하지 못했습니다."), { status: response.status });
@@ -31,22 +33,30 @@ export function filterNhisRoster(items, filter, search) {
   return items.filter((item) => {
     const matches = !term || [item.name, item.staffId, item.department, item.position].some((value) => String(value || "").toLocaleLowerCase("ko").includes(term));
     return matches && (filter === "all"
+      || filter === "eligible" && ["examined", "not_examined"].includes(item.ediState)
+      || filter === "examined" && item.ediState === "examined"
+      || filter === "unknown" && !["examined", "not_examined", "not_eligible"].includes(item.ediState)
+      || filter === "planned" && hasPlan(item)
       || filter === "not_examined" && item.ediState === "not_examined"
       || filter === "unanswered" && item.surveyResponseState === "unanswered"
       || filter === "defer_requested" && item.yearEnd?.choice === "defer_requested");
   });
 }
 
+const hasPlan = (row) => ["nhis", "combined"].includes(row.planState) || row.yearEnd?.choice === "planned";
+
 export function summarizeNhisRoster(items) {
   const count = (predicate) => items.filter(predicate).length;
   const eligible = count((row) => ["examined", "not_examined"].includes(row.ediState));
   const examined = count((row) => row.ediState === "examined");
+  const asOf = items.reduce((latest, row) => row.edi?.asOf > latest ? row.edi.asOf : latest, "");
   return { eligible, examined, notExamined: eligible - examined,
     unknown: count((row) => !["examined", "not_examined", "not_eligible"].includes(row.ediState)),
-    planned: count((row) => ["nhis", "combined"].includes(row.planState) || row.yearEnd?.choice === "planned"),
+    planned: count(hasPlan),
     unanswered: count((row) => row.surveyResponseState === "unanswered"),
     deferred: count((row) => row.yearEnd?.choice === "defer_requested"),
-    asOf: items.reduce((latest, row) => row.edi?.asOf > latest ? row.edi.asOf : latest, ""),
+    asOf,
+    updatedAt: items.reduce((latest, row) => row.edi?.asOf === asOf && row.ediUpdatedAt > latest ? row.ediUpdatedAt : latest, ""),
     rate: null,
     // No complete EDI denominator is known while any in-scope row is unclassified.
     ...(eligible && count((row) => ["examined", "not_examined", "not_eligible"].includes(row.ediState)) === items.length

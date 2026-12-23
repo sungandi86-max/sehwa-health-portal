@@ -35,6 +35,17 @@ The demo toolbar switches roles (`staff`, `health`, `clerk`) and dates
 is required. The 80 synthetic rows and any edits are in memory only and
 reset on server restart. `BROWSER_FIXTURE_PORT` overrides the default port.
 
+### PORTAL-NHIS-UI-02
+
+The health and clerk workspaces use separate controls; the health user's
+clerk preview cannot write or export. The account management screen reads
+and changes the same NHIS delegation ledger as the NHIS workspace, not the
+base assignment roles. Exports are generated server-side for the active
+clerk from the canonical roster and the selected deferral scope, independent
+of display pagination. This XLSX is an internal record, not an official
+EDI upload template. Rows without a verifiable request timestamp or history
+have a blank request date. The existing QA-only gates remain in effect.
+
 The historical single-process CPR issue is not addressed. In the final isolated
 run here, NHIS passed (1/1), but the existing CPR concurrent-retry assertion
 also failed in the legacy process (222/223; 223/224 combined). No retry or

@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import ExcelJS from "exceljs";
 import { handleNhisCheckupRequest } from "./nhisCheckupApi.js";
 import { createNhisStore } from "./nhisCheckupStore.js";
 import { getAssignmentId, CURRENT_SCHOOL_YEAR, CURRENT_SEMESTER } from "./staffDirectory.js";
@@ -189,4 +190,59 @@ test("API fails closed before auth in production and checks trusted assignment o
   assert.equal(await call(context, () => ({ ok: true, db, staffId: "S1", roles: ["staff"], submitter: { uid: "staff" } }),
     { action: "grant", roles: ["health_teacher"] }), 400);
   assert.throws(() => createNhisStore({ projectId: "sehwa-health-portal-v2" }, context));
+});
+
+test("deferral export enforces clerk delegation, canonical scope and literal XLSX cells", async () => {
+  const { db, records, change } = fixture();
+  const target = { targetUid: clerk.uid, staffId: clerk.staffId };
+  const directory = async () => ({ directory: [
+    { staffId: "S1", name: "=1+1", department: "+example", employmentStatus: "재직" },
+    { staffId: "C1", name: "Example", department: "Office", employmentStatus: "재직" },
+    { staffId: "OLD", name: "Inactive", employmentStatus: "퇴직" },
+  ] });
+  for (const staffId of ["S1", "C1", "OLD"]) {
+    records.set(`nhis_records_qa/2026_${staffId}`, { staffId, calendarYear: 2026, revision: 1,
+      yearEnd: { choice: "defer_requested", ...(staffId === "C1" ? { submittedAt: time } : {}) },
+      deferral: staffId === "C1" ? { state: "edi_processed", processedDate: "2026-11-25" } : null,
+      evidence: { submissionId: "do-not-export" },
+    });
+  }
+  records.set("nhis_records_qa/2026_S1/history/1", {
+    action: "yearEnd", timestamp: "2026-11-24T16:00:00Z", revision: 1,
+    after: { yearEnd: { choice: "defer_requested" } },
+  });
+  async function call(actor, range, staffIds) {
+    const headers = {};
+    const res = { setHeader(key, value) { headers[key] = value; }, status(code) { this.code = code; return this; },
+      json(data) { this.data = data; }, send(data) { this.data = data; } };
+    await handleNhisCheckupRequest({ method: "POST", query: { scope: "deferralExport" },
+      body: { calendarYear: 2026, range, ...(staffIds ? { staffIds } : {}) } }, res, { context, directory,
+      auth: async () => ({ ok: true, db, staffId: actor.staffId, roles: actor.roles, submitter: { uid: actor.uid } }) });
+    return { ...res, headers };
+  }
+  assert.equal((await call(teacher, "all")).code, 403);
+  assert.equal((await call(staff, "all")).code, 403);
+  await change(teacher, "grant", 0, { confirmed: true }, target);
+  for (const [range, ids, count] of [["all", undefined, 2], ["pending", undefined, 1],
+    ["completed", undefined, 1], ["selected", ["S1"], 1]]) {
+    const result = await call(clerk, range, ids);
+    assert.equal(result.code, 200);
+    assert.match(result.headers["Content-Type"], /spreadsheetml/);
+    const book = new ExcelJS.Workbook();
+    await book.xlsx.load(result.data);
+    const sheet = book.worksheets[0];
+    assert.equal(sheet.rowCount, count + 1);
+    assert.deepEqual(sheet.getRow(1).values.slice(1), ["연번", "성명", "부서", "검진 연도", "신청일", "처리 상태", "처리일"]);
+    assert.doesNotMatch(JSON.stringify(sheet.getSheetValues()), /do-not-export|Inactive/);
+    if (range === "selected") {
+      assert.equal(sheet.getCell("B2").type, ExcelJS.ValueType.String);
+      assert.equal(sheet.getCell("B2").value, "=1+1");
+      assert.equal(sheet.getCell("C2").value, "+example");
+      assert.equal(sheet.getCell("E2").value, "2026-11-25");
+    }
+  }
+  assert.equal((await call(clerk, "selected", ["OLD"])).code, 400);
+  assert.equal((await call(clerk, "selected", ["S1", "S1"])).code, 400);
+  await change(teacher, "revoke", 1, { confirmed: true }, target);
+  assert.equal((await call(clerk, "all")).code, 403);
 });

@@ -25,7 +25,7 @@ export function createNhisStore(db, context) {
   const read = (snap) => snap.exists ? snap.data() : null;
   const health = (actor) => actor.roles.includes("health_teacher");
   const enabledGrant = (grant, actor) => grant?.active === true && grant.staffId === actor.staffId && grant.uid === actor.uid
-    && grant.assignmentId === getAssignmentId(actor.uid);
+    && grant.assignmentId === getAssignmentId(actor.uid) && actor.roles.includes("staff");
   const manager = (actor, grant) => health(actor) || enabledGrant(grant, actor);
   const safe = (item) => item && ({
     calendarYear: item.calendarYear, staffId: item.staffId, revision: item.revision,
@@ -57,6 +57,54 @@ export function createNhisStore(db, context) {
   }
 
   return {
+    async deferralExport(actor, input, readActiveStaff) {
+      const assertClerk = async () => {
+        if (!enabledGrant(read(await grantRef(actor.uid).get()), actor)) fail(403, "행정실 EDI 담당자만 다운로드할 수 있습니다.");
+      };
+      await assertClerk();
+      check(input && !Array.isArray(input) && Object.keys(input).every((key) => ["calendarYear", "range", "staffIds"].includes(key)));
+      const year = yearOf(input.calendarYear);
+      const { range, staffIds } = input;
+      check(oneOf(range, ["all", "pending", "completed", "selected"]));
+      check(range === "selected"
+        ? Array.isArray(staffIds) && staffIds.length > 0 && staffIds.length <= 1000
+          && staffIds.every(id) && new Set(staffIds).size === staffIds.length
+        : staffIds === undefined);
+      const { nhisDeferralInScope } = await import("./nhisDeferralXlsx.js");
+      const directory = await readActiveStaff();
+      const people = new Map();
+      for (const person of directory) {
+        if (!id(person.staffId) || people.has(person.staffId)) fail(503, "교직원 명단의 ID를 확인해 주세요.");
+        people.set(person.staffId, person);
+      }
+      const active = [...people.values()].filter((person) => person.employmentStatus === "재직" &&
+        (range !== "selected" || staffIds.includes(person.staffId)));
+      if (range === "selected" && active.length !== staffIds.length) fail(400, "선택한 재직 교직원을 다시 확인해 주세요.");
+      active.sort((a, b) => a.name.localeCompare(b.name, "ko") || a.staffId.localeCompare(b.staffId));
+      const entries = [];
+      for (let index = 0; index < active.length; index += 100) {
+        const peoplePage = active.slice(index, index + 100);
+        const refs = peoplePage.map((person) => recordRef(year, person.staffId));
+        const snapshots = await db.getAll(...refs);
+        const page = await Promise.all(snapshots.map(async (snapshot, offset) => {
+          const record = read(snapshot);
+          const { staffId, name, department } = peoplePage[offset];
+          if (!nhisDeferralInScope(record, range) || record.staffId !== staffId || record.calendarYear !== year) return null;
+          let submittedAt = record.yearEnd.submittedAt;
+          if (!submittedAt) {
+            const history = await refs[offset].collection("history").where("action", "==", "yearEnd").get();
+            const [last] = history.docs.map((doc) => doc.data()).sort((a, b) => b.revision - a.revision);
+            if (last?.after?.yearEnd?.choice === "defer_requested") submittedAt = last.timestamp;
+          }
+          return { name, department, deferral: record.deferral, requestedDate: Number.isFinite(Date.parse(submittedAt)) ? today(submittedAt) : "" };
+        }));
+        entries.push(...page.filter(Boolean));
+      }
+      if (range === "selected" && entries.length !== staffIds.length) fail(409, "유예 희망 대상이 변경되었습니다. 명단을 갱신해 주세요.");
+      await assertClerk();
+      return { year, entries };
+    },
+
     async get(actor, input, readActiveStaff, timestamp = new Date().toISOString()) {
       const year = yearOf(input.calendarYear);
       const window = read(await collection("settings").doc(String(year)).get());
@@ -108,8 +156,12 @@ export function createNhisStore(db, context) {
             reason: linked.length > 1 ? "중복 연결" : canGrant ? "" : "유효한 교직원 계정 연결 없음" };
         });
         const assigned = grants.docs.map((doc) => doc.data()).filter((grant) => id(grant.uid) && id(grant.staffId))
-          .map((grant) => ({ staffId: grant.staffId, targetUid: grant.uid, revision: grant.revision,
-            name: people.get(grant.staffId)?.name ?? grant.staffId, active: true }));
+          .map((grant) => {
+            const person = active.find((entry) => entry.key === getAssignmentId(grant.uid) && entry.uid === grant.uid);
+            return { staffId: grant.staffId, targetUid: grant.uid, revision: grant.revision,
+              name: people.get(grant.staffId)?.name ?? grant.staffId, active: true,
+              effective: Boolean(person && enabledGrant(grant, { ...person, roles: person.roles ?? [] })) };
+          });
         return { items: rows, assigned };
       }
       check(["management", "rounds", "evidence"].includes(input.scope) && (input.after === undefined || id(input.after)));
@@ -137,8 +189,18 @@ export function createNhisStore(db, context) {
         .sort((a, b) => a.staffId < b.staffId ? -1 : 1).slice(0, 101);
       const selected = page.slice(0, 100);
       const snapshots = selected.length ? await db.getAll(...selected.map(({ staffId }) => recordRef(year, staffId))) : [];
+      const records = snapshots.map(read);
+      const legacy = records.flatMap((row, index) => row?.edi?.asOf && !row.edi.updatedAt
+        ? [{ index, ref: recordRef(year, selected[index].staffId).collection("ediRounds").doc(row.edi.asOf) }] : []);
+      const rounds = legacy.length ? await db.getAll(...legacy.map(({ ref }) => ref)) : [];
+      const ediTimes = new Map(legacy.map(({ index }, offset) => {
+        const round = read(rounds[offset]);
+        return [index, round?.latestCorrection?.timestamp || round?.timestamp || null];
+      }));
       return { items: selected.map(({ staffId, name, department, position }, index) => ({
-        ...safe(read(snapshots[index]) ?? { staffId, calendarYear: year, revision: 0 }), name, department, position,
+        ...safe(records[index] ?? { staffId, calendarYear: year, revision: 0 }), name, department, position,
+        ediUpdatedAt: records[index]?.edi?.updatedAt || ediTimes.get(index) || null,
+        handlerName: directory.find((person) => person.staffId === records[index]?.deferral?.handledByStaffId)?.name || null,
       })), window, next: page.length > 100 ? selected.at(-1).staffId : null };
     },
 
@@ -216,7 +278,7 @@ export function createNhisStore(db, context) {
             check(oneOf(values.choice, ["already_examined", "planned", "defer_requested", "contact_requested"])
               && (values.choice === "planned" ? yearDate(values.plannedDate, year) && values.plannedDate >= today(timestamp) : values.plannedDate == null));
             if (current.edi?.state !== "not_examined" || current.deferral) fail(409, "현재 연말 응답 대상이 아닙니다.");
-            change = { yearEnd: { choice: values.choice, plannedDate: values.plannedDate ?? null } };
+            change = { yearEnd: { choice: values.choice, plannedDate: values.plannedDate ?? null, submittedAt: timestamp } };
           }
         } else if (edi) {
           const { asOf, state } = values;
