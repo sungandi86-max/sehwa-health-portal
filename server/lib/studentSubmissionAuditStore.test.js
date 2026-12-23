@@ -1,3 +1,4 @@
+import { openSubmissionConfig } from "../../tests/fixtures/staffReceiptDb.js";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { buildLegacyStudentSubmissionRecord, planLegacyStudentSubmissionMigration,
@@ -476,5 +477,5 @@ test("Vercel QA student envelope verifies with QA key but not Production key", (
 function submitHandler(req, res, options = {}) {
   const environment = options.environment ? options.environment() : (process.env.APP_ENV || "production");
   const context = options.context || submissionResourceContext(environment, options);
-  return rawSubmitHandler(req, res, { ...options, context });
+  return rawSubmitHandler(req, res, { loadSubmissionConfig: openSubmissionConfig, ...options, context });
 }

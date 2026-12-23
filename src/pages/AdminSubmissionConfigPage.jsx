@@ -55,8 +55,8 @@ export default function AdminSubmissionConfigPage() {
           {key === "description" || key === "guideText" ? <textarea className={`${inputClass} min-h-24`} value={form[key]} onChange={(event) => update(key, event.target.value)} />
             : <input className={inputClass} value={form[key]} onChange={(event) => update(key, event.target.value)} />}
         </label>)}
-        <label className="grid gap-1 text-sm font-semibold">노출 시작일<input className={inputClass} type="date" value={form.startAt} onChange={(event) => update("startAt", event.target.value)} /></label>
-        <label className="grid gap-1 text-sm font-semibold">노출 종료일<input className={inputClass} type="date" value={form.endAt} onChange={(event) => update("endAt", event.target.value)} /></label>
+        <label className="grid gap-1 text-sm font-semibold">접수·노출 시작일<input className={inputClass} type="date" value={form.startAt} onChange={(event) => update("startAt", event.target.value)} /></label>
+        <label className="grid gap-1 text-sm font-semibold">접수·노출 종료일<input className={inputClass} type="date" value={form.endAt} onChange={(event) => update("endAt", event.target.value)} /></label>
         <label className="flex items-center gap-2 text-sm font-semibold"><input type="checkbox" checked={form.visible} onChange={(event) => update("visible", event.target.checked)} /> 공개 노출</label>
         <label className="flex items-center gap-2 text-sm font-semibold"><input type="checkbox" checked={form.emphasis} onChange={(event) => update("emphasis", event.target.checked)} /> 강조 표시</label>
         <div className="flex gap-2 md:col-span-2"><button disabled={busy} className="min-h-11 rounded-xl bg-[#1A3B8B] px-5 text-sm font-semibold text-white">{editing ? "수정 저장" : "카드 추가"}</button>
@@ -65,7 +65,7 @@ export default function AdminSubmissionConfigPage() {
     </section>
     <section className="rounded-[24px] bg-white p-5 shadow-sm"><h2 className="text-lg font-semibold text-[#1A3B8B]">카드 {cards.length}건</h2>
       <div className="mt-4 space-y-3">{cards.map((card) => <article className="rounded-xl border border-slate-200 p-4" key={card.id}>
-        <h3 className="font-semibold text-slate-800">{card.title}</h3><p className="text-xs text-slate-500">{card.canonicalType} · {card.active ? card.visible ? "노출" : "숨김" : "비활성"} · 정렬 {card.sortOrder}</p>
+        <h3 className="font-semibold text-slate-800">{card.title}</h3><p className="text-xs text-slate-500">{card.canonicalType} · {card.active ? card.visible ? card.window?.closed ? "접수 종료" : card.window?.before ? "접수 예정" : "노출" : "숨김" : "비활성"} · 정렬 {card.sortOrder}{card.window?.review && " · 관리자 확인 필요 (마감 연도·기간)"}</p>
         <div className="mt-3 flex flex-wrap gap-2">{[
           ["수정", () => { setEditing(card.id); setForm(card); }],
           [card.visible ? "숨김" : "노출", () => change({ action: card.visible ? "hide" : "show", id: card.id })],

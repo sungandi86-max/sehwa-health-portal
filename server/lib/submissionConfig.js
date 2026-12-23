@@ -1,3 +1,4 @@
+import { getPortalItemDateRange, needsDateReview } from "../../src/lib/portalSchedule.js";
 import { trainingEnvironment } from "./trainingDeployment.js";
 import { randomUUID } from "node:crypto";
 import { getTbRegistrationWindowState } from "../../src/lib/portalContent.js";
@@ -87,27 +88,46 @@ export async function readSubmissionConfig(db, { context = process.env } = {}) {
   if (!registration) throw new SubmissionConfigError("단체검진 신청 설정이 없습니다.");
   return {
     cards: publicRecords.filter((item) => item.kind === "card")
-      .map((item) => ({ id: item.id, ...validatePublicCard(item), createdAt: item.createdAt, updatedAt: item.updatedAt }))
+      .map((item) => ({ id: item.id, ...validatePublicCard(item), cprWindowReset: item.cprWindowReset === true, createdAt: item.createdAt, updatedAt: item.updatedAt }))
       .sort((a, b) => a.sortOrder - b.sortOrder || a.id.localeCompare(b.id)),
     registration,
     adminRecords: adminRecords.filter((item) => item.id !== CONFIG_ID),
   };
 }
 
+// The 2026 CPR intake was closed by the school. Only a newly configured
+// dated period may reopen it, never a title edit or a visibility toggle.
+function submissionDeadline(card) {
+  const legacy = getPortalItemDateRange({ deadline: card.deadlineText, startAt: card.startAt });
+  const fallback = legacy && String(legacy.end).replace(/^(\d{4})(\d{2})(\d{2})$/, "$1-$2-$3");
+  const end = card.endAt || fallback;
+  if (card.canonicalType === "cpr" && !card.cprWindowReset && !(card.startAt >= "2027-01-01")) {
+    return end && end < "2026-11-30" ? end : "2026-11-30";
+  }
+  return end;
+}
+
+export function submissionWindow(card, now = new Date()) {
+  const today = new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Seoul" }).format(now);
+  const end = submissionDeadline(card);
+  const closed = Boolean(end && end < today) || /^(접수|신청|제출)?(종료|마감)$/.test(text(card.statusText).replace(/\s/g, ""));
+  const before = Boolean(card.startAt && today < card.startAt);
+  return { end, closed, before, open: Boolean(card.active && card.visible && !closed && !before),
+    review: !card.endAt && needsDateReview({ deadline: card.deadlineText }) };
+}
+
 export function publicSubmissionConfig(config, now = new Date()) {
-  const today = new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Seoul", year: "numeric", month: "2-digit", day: "2-digit" }).format(now);
   const tbConfig = {
     enabled: config.registration.enabled === true ? "TRUE" : "FALSE",
     startDate: config.registration.startAt || "", endDate: config.registration.endAt || "",
     closedButton: config.registration.closedButton || "", closedMessage: config.registration.closedMessage || "",
   };
-  const uploads = config.cards.filter((card) => card.active && card.visible
-    && (!card.startAt || card.startAt <= today) && (!card.endAt || card.endAt >= today)
+  const uploads = config.cards.filter((card) => submissionWindow(card, now).open
     && (card.canonicalType !== "tb_registration" || getTbRegistrationWindowState(tbConfig, now) === "open"))
     .map((card) => ({
       id: card.id, canonicalType: card.canonicalType, title: card.title,
       titleLines: [card.titleLine1, card.titleLine2].filter(Boolean), description: card.description,
-      target: card.target, documentType: card.submissionMaterial, deadline: card.deadlineText,
+      target: card.target, documentType: card.submissionMaterial, deadline: card.endAt ? `${card.endAt}까지` : card.deadlineText,
       fileGuide: card.guideText, buttonText: card.buttonLabel, url: card.publicUrl,
       status: card.statusText, uploadType: card.canonicalType, highlight: card.emphasis,
     }));
@@ -140,6 +160,7 @@ export async function saveSubmissionCard(db, { context = process.env, action, id
   if (action === "add") {
     const newId = `${card.canonicalType}_${randomUUID()}`;
     await collection.doc(newId).create({ kind: "card", schemaVersion: 1, ...card,
+      ...(card.canonicalType === "cpr" && card.endAt ? { cprWindowReset: true } : {}),
       createdAt: now, updatedAt: now, createdBy: actorUid, updatedBy: actorUid });
     return { id: newId };
   }
@@ -147,6 +168,9 @@ export async function saveSubmissionCard(db, { context = process.env, action, id
   const current = await ref.get();
   if (!current.exists || current.data()?.kind !== "card" || current.data()?.canonicalType !== card.canonicalType) {
     throw new SubmissionConfigError("수정할 카드를 찾지 못했습니다.");
+  }
+  if (card.canonicalType === "cpr" && (card.endAt !== (current.data().endAt || "") || card.startAt !== (current.data().startAt || ""))) {
+    card.cprWindowReset = Boolean(card.endAt);
   }
   await ref.update({ ...card, updatedAt: now, updatedBy: actorUid });
   return { id };

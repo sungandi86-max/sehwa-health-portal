@@ -48,6 +48,10 @@ function sorted(records) {
 
 function publicItem(record) {
   const f = record.fields || {};
+  const period = {
+    ...(record.startAt ? { startAt: record.startAt } : {}),
+    ...(record.endAt ? { endAt: record.endAt } : {}),
+  };
   const publicUrl = [record.link, record.attachment].find((value) => isSafeLink(value)) || "";
   if (record.type === "checkup") {
     const details = String(f.details || "").split(/\r?\n|<br\s*\/?>/i).map((item) => item.trim()).filter(Boolean);
@@ -61,13 +65,12 @@ function publicItem(record) {
       secondaryText: f.secondaryButtonLabel || "",
       secondaryAction: (f.secondaryAction || "").toLowerCase(), copyText: f.copyText || "",
       updateNotice: f.updateNotice || "",
-      ...(record.startAt ? { startAt: record.startAt } : {}),
-      ...(record.endAt ? { endAt: record.endAt } : {}),
+      ...period,
     };
   }
   if (record.type === "notice") return {
     title: record.title, titleLines: [f.titleLine1, f.titleLine2].filter(Boolean),
-    date: f.date || "", target: f.target || "", description: record.content,
+    ...period, date: f.date || "", target: f.target || "", description: record.content,
     actionText: f.actionText || "", status: f.status || "안내 중", badgeType: f.badgeType || "blue",
   };
   if (record.type === "faq") return { question: record.title, answer: record.content };
@@ -77,7 +80,7 @@ function publicItem(record) {
   };
   return {
     title: record.title, target: f.target || "", duration: f.duration || "",
-    schedule: f.schedule || "", description: record.content, confirmation: f.confirmation || "",
+    ...period, schedule: f.schedule || "", description: record.content, confirmation: f.confirmation || "",
     buttonText: f.buttonText || "", url: publicUrl, status: f.status || "자료",
   };
 }

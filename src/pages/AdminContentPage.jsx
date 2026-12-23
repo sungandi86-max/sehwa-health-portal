@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
+import { needsDateReview } from "../lib/portalSchedule.js";
 import { requestPortalCms } from "../lib/portalCms.js";
 
 const TYPES = [
@@ -119,7 +120,10 @@ export default function AdminContentPage() {
       <div className="mt-4 space-y-3">
         {current.map((item) => <article key={item.id} className="rounded-xl border border-slate-200 p-4">
           <div className="flex flex-wrap items-start justify-between gap-3">
-            <div className="min-w-0"><h3 className="font-semibold text-slate-800">{item.title}</h3><p className="mt-1 text-xs text-slate-500">{item.active ? item.visible ? "노출" : "숨김" : "비활성"} · 정렬 {item.sortOrder} · {item.category || "카테고리 없음"}</p></div>
+            <div className="min-w-0"><h3 className="font-semibold text-slate-800">{item.title}</h3>
+              {["notice", "education", "checkup"].includes(item.type) &&
+                needsDateReview({ ...item.fields, endAt: item.endAt, schedule: item.fields?.schedule || item.fields?.details }) &&
+                <p className="text-xs text-amber-800">관리자 확인 필요 · 연도 또는 운영 기간을 확인해 주세요.</p>}<p className="mt-1 text-xs text-slate-500">{item.active ? item.visible ? "노출" : "숨김" : "비활성"} · 정렬 {item.sortOrder} · {item.category || "카테고리 없음"}</p></div>
             <div className="flex flex-wrap gap-2 text-sm font-semibold">
               <button type="button" disabled={busy} onClick={() => edit(item)} className="rounded-lg border border-[#C9DFFF] px-3 py-2 text-[#1A3B8B]">수정</button>
               {item.active && <button type="button" disabled={busy} onClick={() => change(item.visible ? "hide" : "show", item, item.id)} className="rounded-lg border border-[#C9DFFF] px-3 py-2 text-[#1A3B8B]">{item.visible ? "숨김" : "노출"}</button>}

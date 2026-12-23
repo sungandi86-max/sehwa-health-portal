@@ -1,7 +1,9 @@
+import { useSeoulDay } from "./useSeoulDay.js";
 import { useEffect, useState } from "react";
 import { nhisCalendarYear, requestNhis } from "../lib/nhisCheckups.js";
 
 export function useNhisSelf(uid, year = nhisCalendarYear(), request = requestNhis, version = 0) {
+  const day = useSeoulDay();
   const [result, setResult] = useState(null);
   useEffect(() => {
     if (!uid) return;
@@ -12,6 +14,6 @@ export function useNhisSelf(uid, year = nhisCalendarYear(), request = requestNhi
       if (!controller.signal.aborted) setResult({ uid, year, failed: true, version });
     });
     return () => controller.abort();
-  }, [request, uid, year, version]);
+  }, [request, uid, year, version, day]);
   return uid && result?.uid === uid && result.year === year ? result : null;
 }

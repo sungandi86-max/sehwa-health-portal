@@ -1,3 +1,4 @@
+import { openSubmissionConfig } from "../../tests/fixtures/staffReceiptDb.js";
 import test from "node:test";
 import assert from "node:assert/strict";
 import handler from "../../api/submit.js";
@@ -12,7 +13,7 @@ const canonical = { staffId: "S-A", roles: ["staff"], submitter: { uid: "staff-a
 const idFor = (payload = input, env = "qa", actor = canonical) => staffReceiptIdentity({ payload, staffId: actor.staffId, actorUid: actor.submitter.uid, environment: env });
 function fixture() {
   const db = staffReceiptDb(); let uploads = 0, gate;
-  const opts = { context, verifyStaff: async () => ({ ok: true, ...canonical, db }), verifyTb: async () => ({ ok: true, ...canonical, db }),
+  const opts = { loadSubmissionConfig: openSubmissionConfig, context, verifyStaff: async () => ({ ok: true, ...canonical, db }), verifyTb: async () => ({ ok: true, ...canonical, db }),
     postScript: async () => { uploads++; if (gate) await gate; return { text: async () => JSON.stringify({ success: true, fileId: "mock-drive-file" }) }; } };
   async function request(payload = input, overrides = {}) {
     const req = { method: "POST", headers: { "content-type": "application/json", authorization: "Bearer mock" },
@@ -206,4 +207,21 @@ test("ID-only resume repairs partial status without file bytes and enforces rece
   assert.equal(spoof.code, 403);
   const second = await f.request(resume); assert.equal(second.body.statusSynced, true); assert.equal(f.uploads(), 1);
   const cached = await f.request(resume); assert.equal(cached.body.duplicate, true); assert.equal(f.uploads(), 1);
+});
+
+test("closed CPR refuses a new upload before storage and allows authenticated receipt recovery", async () => {
+  const f = fixture();
+  const saved = await f.request();
+  const closed = { now: new Date("2026-12-23T03:00:00Z"), loadSubmissionConfig: async () => ({
+    registration: {}, cards: [{ canonicalType: "cpr", active: true, visible: true, deadlineText: "11월 30일까지", endAt: "2026-12-31" }],
+  }) };
+  const before = f.db.records.size;
+  const response = await f.request({ ...input, requestId: "another-intent-002" }, closed);
+  assert.equal(response.code, 409);
+  assert.equal(response.body.code, "SUBMISSION_CLOSED");
+  assert.equal(f.db.records.size, before);
+  const resume = await f.request({ type: "cpr", resumeReceiptId: saved.body.submissionId }, closed);
+  assert.equal(resume.body.receiptSaved, true);
+  assert.equal(f.uploads(), 1);
+  assert.equal((await f.request(input, { loadSubmissionConfig: async () => { throw Error("offline"); } })).code, 503);
 });

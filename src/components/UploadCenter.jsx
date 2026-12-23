@@ -174,7 +174,7 @@ export default function UploadCenter({
     const group = publicMode ? "homeroom" : getSubmitGroup(submitType);
     const nextItem =
       submitType === "tb"
-          ? applyIndividualHealthCheckupDisplay(item)
+          ? { ...applyIndividualHealthCheckupDisplay(item), deadline: item.deadline || "상시" }
           : item;
     return {
       ...groups,

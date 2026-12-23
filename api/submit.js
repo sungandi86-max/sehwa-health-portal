@@ -14,7 +14,7 @@ import {
 import { saveCprTrainingStatus } from "../server/lib/cprTrainingStatus.js";
 import { buildScriptSubmission, resolveSubmissionWorkflow, validateSubmissionPayload } from "../server/lib/submissionWorkflows.js";
 import { buildSubmissionProxyEnvelope, studentSubmissionIdentity, submissionVisitor } from "../server/lib/submissionProxyEnvelope.js";
-import { assertRegistrationOpen, readSubmissionConfig, SubmissionConfigError } from "../server/lib/submissionConfig.js";
+import { publicSubmissionConfig, assertRegistrationOpen, readSubmissionConfig, SubmissionConfigError } from "../server/lib/submissionConfig.js";
 import { inbodyRequestStore } from "../server/lib/inbodyRequestStore.js";
 import { tbRegistrationRequestStore } from "../server/lib/tbRegistrationRequestStore.js";
 import { studentSubmissionAuditStore } from "../server/lib/studentSubmissionAuditStore.js";
@@ -73,7 +73,7 @@ export default async function handler(req, res, { postScript = fetch, verifyStaf
   qaCprFolderId = process.env.QA_CPR_DRIVE_FOLDER_ID,
   qaTbCertificateFolderId = process.env.QA_TB_CERTIFICATE_DRIVE_FOLDER_ID,
   qaStudentReplyFolderId = process.env.QA_STUDENT_REPLY_DRIVE_FOLDER_ID,
-  loadSubmissionConfig = () => readSubmissionConfig(getFirebaseAdminDb()), inbodyStore = inbodyRequestStore,
+  loadSubmissionConfig = () => readSubmissionConfig(getFirebaseAdminDb(), { context }), inbodyStore = inbodyRequestStore,
   tbRegistrationStore = tbRegistrationRequestStore, cprCertificateStore,
   tbCertificateStore,
   studentAuditStore = studentSubmissionAuditStore,
@@ -171,6 +171,18 @@ export default async function handler(req, res, { postScript = fetch, verifyStaf
       (!qaInbodyOnly && !qaCprOnly && !qaTbCertificateOnly
         && !identity.roles?.some((role) => workflow.allowedRoles.includes(role))))) {
       return res.status(403).json({ status: "error", success: false, message: "이 제출 유형을 이용할 권한이 없습니다." });
+    }
+    // Receipt recovery only reads an authenticated, existing submission.
+    if (workflow.acceptsFile && !resume) {
+      try {
+        const { uploads } = publicSubmissionConfig(await loadSubmissionConfig(), now);
+        if (!uploads.some((item) => item.canonicalType === workflow.publicCardId)) {
+          return res.status(409).json({ status: "error", success: false, code: "SUBMISSION_CLOSED",
+            message: "현재 접수 기간이 아닙니다." });
+        }
+      } catch {
+        return res.status(503).json({ status: "error", success: false, message: "제출 기간을 확인할 수 없습니다." });
+      }
     }
     if (workflow.id === "tb_registration") {
       try {

@@ -91,3 +91,37 @@ test("administrator cannot create a card before migration marker exists", async 
     title: "[QA] 테스트", sortOrder: 1, active: true, visible: false }, actorUid: "test" }), /준비되지 않았습니다/);
   assert.equal(writes, 0);
 });
+
+test("Korean deadlines are inclusive, explicit extensions override display dates and ongoing reports remain", () => {
+  const config = { registration: {}, cards: [
+    { canonicalType: "cpr", deadlineText: "11월 30일까지" },
+    { canonicalType: "tb", deadlineText: "12월 30일까지" },
+    { canonicalType: "student_tb_reply", deadlineText: "8월 31일까지" },
+    { canonicalType: "infection", deadlineText: "수시" },
+  ].map(card => ({ active: true, visible: true, ...card })) };
+  const types = iso => publicSubmissionConfig(config, new Date(iso)).uploads.map(item => item.canonicalType);
+  assert.deepEqual(types("2026-12-30T14:59:59Z"), ["tb", "infection"]);
+  assert.deepEqual(types("2026-12-30T15:00:00Z"), ["infection"]);
+  config.cards[1].endAt = "2027-01-05";
+  assert.deepEqual(types("2026-12-31T15:00:00Z"), ["tb", "infection"]);
+  assert.deepEqual(types("2027-01-05T15:00:00Z"), ["infection"]);
+});
+
+test("only a deliberate period change reopens 2026 CPR through the existing admin editor", async () => {
+  const data = submissionConfigMigrationRecords(uploadRows, itemRows);
+  const card = data.public.find(row => row.id === "cpr");
+  const db = { collection(name) {
+    const rows = name.startsWith("submission_public") ? data.public : data.admin;
+    return { get: async () => ({ docs: rows.map(row => ({ id: row.id, data: () => row })) }),
+      doc: () => ({ get: async () => ({ exists: true, data: () => card }), update: async patch => Object.assign(card, patch) }) };
+  } };
+  const save = patch => saveSubmissionCard(db, { context: qa, action: "update", id: card.id, input: { ...card, ...patch }, actorUid: "fixture" });
+  const open = async day => publicSubmissionConfig(await readSubmissionConfig(db, { context: qa }),
+    new Date(day + "T12:00:00+09:00")).uploads.some(item => item.canonicalType === "cpr");
+  await save({ title: "CPR" });
+  assert.equal(await open("2026-12-23"), false);
+  await save({ startAt: "2026-12-24", endAt: "2026-12-26" });
+  assert.equal(await open("2026-12-23"), false);
+  assert.equal(await open("2026-12-26"), true);
+  assert.equal(await open("2026-12-27"), false);
+});

@@ -1,3 +1,4 @@
+import { useSeoulDay } from "../components/useSeoulDay.js";
 import { useEffect, useRef, useState } from "react";
 import FirebaseHomeAuthPanel from "../components/FirebaseHomeAuthPanel.jsx";
 import HeroSection from "../components/HeroSection.jsx";
@@ -17,10 +18,12 @@ const portalHomePrivacyNotice =
 
 function formatHomeDate(date) {
   const weekdays = ["일", "월", "화", "수", "목", "금", "토"];
-  return `${date.getFullYear()}년 ${date.getMonth() + 1}월 ${date.getDate()}일 (${weekdays[date.getDay()]})`;
+  const [year, month, day] = date.split("-").map(Number);
+  return `${year}년 ${month}월 ${day}일 (${weekdays[new Date(date).getUTCDay()]})`;
 }
 
 export default function HomePage({ config }) {
+  const day = useSeoulDay();
   const cachedHome = getCachedPortalHome();
   const sourceContentRef = useRef({ notices: [], checkups: [], educations: [] });
   const [homeContent, setHomeContent] = useState({
@@ -105,7 +108,7 @@ export default function HomePage({ config }) {
       });
     }
 
-    loadHomeContent();
+    loadHomeContent(true);
     const handleFocus = () => loadHomeContent(true);
     const handleVisibilityChange = () => {
       if (document.visibilityState === "visible") loadHomeContent(true);
@@ -120,7 +123,7 @@ export default function HomePage({ config }) {
       window.removeEventListener("focus", handleFocus);
       document.removeEventListener("visibilitychange", handleVisibilityChange);
     };
-  }, []);
+  }, [day]);
 
   return (
     <>
@@ -133,7 +136,7 @@ export default function HomePage({ config }) {
           </p>
         </div>
         <p className="text-xs font-medium tabular-nums text-[#627083]">
-          {formatHomeDate(new Date())}
+          {formatHomeDate(day)}
         </p>
       </section>
       <QuickMenu heading="교직원 업무" items={portalMenuItems.slice(0, 4)} variant="portalCompact" />

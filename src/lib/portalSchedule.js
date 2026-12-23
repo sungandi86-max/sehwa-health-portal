@@ -1,3 +1,5 @@
+import { CURRENT_SCHOOL_YEAR } from "../config/school.js";
+
 const SEOUL_TIME_ZONE = "Asia/Seoul";
 
 const DISABLED_VALUES = new Set([
@@ -62,57 +64,37 @@ export function getPortalItemDateText(item) {
   );
 }
 
-export function getPortalItemDateRange(item, now = new Date()) {
+export function getPortalItemDateRange(item) {
   const text = getPortalItemDateText(item);
   if (!text) return null;
 
-  const today = getSeoulTodayParts(now);
-  const currentYear = Number(today.year);
-  const currentMonth = Number(today.month);
-  const matches = [];
-  const coveredRanges = [];
-  const abbreviatedRangePattern = /(\d{1,2})\s*월\s*(\d{1,2})\s*일\s*[~～-]\s*(?:(\d{1,2})\s*월\s*)?(\d{1,2})\s*일/g;
-  let match;
-
-  while ((match = abbreviatedRangePattern.exec(text)) !== null) {
-    const startMonth = Number(match[1]);
-    const startDay = Number(match[2]);
-    const endMonth = Number(match[3] || match[1]);
-    const endDay = Number(match[4]);
-    const endYear = endMonth < startMonth ? currentYear + 1 : currentYear;
-    const startKey = dateKey(currentYear, startMonth, startDay);
-    const endKey = dateKey(endYear, endMonth, endDay);
-    if (startKey && endKey) matches.push(startKey, endKey);
-    coveredRanges.push([match.index, match.index + match[0].length]);
+  // Legacy schedule fields belong to the configured school year. Never roll
+  // an old date forward just because it is more than six months in the past.
+  const yearHint = Number(item.schoolYear) || Number(item.startAt?.slice?.(0, 4)) || CURRENT_SCHOOL_YEAR;
+  const dates = [];
+  const pattern = /(?:(\d{4})\s*(?:년|[./-])\s*)?(\d{1,2})\s*(?:월|[./-])\s*(\d{1,2})\s*일?(?:\s*(?:\([월화수목금토일]\))?\s*[~～–-]\s*(?:(\d{4})\s*(?:년|[./-])\s*)?(?:(\d{1,2})\s*(?:월|[./-])\s*)?(\d{1,2})\s*일?)?/g;
+  for (const match of text.matchAll(pattern)) {
+    const year = Number(match[1]) || yearHint;
+    const month = Number(match[2]);
+    const start = dateKey(year, month, Number(match[3]));
+    if (!start) return null;
+    dates.push(start);
+    if (match[6]) {
+      const endMonth = Number(match[5]) || month;
+      const endYear = Number(match[4]) || (endMonth < month ? year + 1 : year);
+      const end = dateKey(endYear, endMonth, Number(match[6]));
+      if (!end || end < start) return null;
+      dates.push(end);
+    }
   }
+  return dates.length ? { start: Math.min(...dates), end: Math.max(...dates) } : null;
+}
 
-  const fullDatePattern = /(\d{4})\s*(?:년|[./-])\s*(\d{1,2})\s*(?:월|[./-])\s*(\d{1,2})\s*일?/g;
-
-  while ((match = fullDatePattern.exec(text)) !== null) {
-    const overlapsRange = coveredRanges.some(([start, end]) => match.index >= start && match.index < end);
-    if (overlapsRange) continue;
-
-    const key = dateKey(Number(match[1]), Number(match[2]), Number(match[3]));
-    if (key) matches.push(key);
-    coveredRanges.push([match.index, match.index + match[0].length]);
-  }
-
-  const shortDatePattern = /(\d{1,2})\s*(?:월|[./])\s*(\d{1,2})\s*일?/g;
-  while ((match = shortDatePattern.exec(text)) !== null) {
-    const overlapsFullDate = coveredRanges.some(([start, end]) => match.index >= start && match.index < end);
-    if (overlapsFullDate) continue;
-
-    const month = Number(match[1]);
-    const year = currentMonth - month > 6 ? currentYear + 1 : currentYear;
-    const key = dateKey(year, month, Number(match[2]));
-    if (key) matches.push(key);
-  }
-
-  if (matches.length === 0) return null;
-  return {
-    start: Math.min(...matches),
-    end: Math.max(...matches),
-  };
+export function needsDateReview(item) {
+  const label = getPortalItemDateText(item);
+  if (/^(상시|수시|연중|상시 운영|상시 접수)$/.test(label)) return false;
+  if (!label) return !item.endAt;
+  return !/\d{4}\s*(?:년|[./-])/.test(label) || !getPortalItemDateRange(item);
 }
 
 export function isPortalItemEnabled(item) {
@@ -129,12 +111,15 @@ export function isPortalItemEnabled(item) {
 export function isCurrentPortalItem(item, now = new Date()) {
   if (!isPortalItemEnabled(item)) return false;
 
-  const range = getPortalItemDateRange(item, now);
-  if (!range) return true;
+  if ([item.status, item.operatingStatus].some((status) =>
+    /^(접수|운영|행사|신청|제출)?(종료|마감|취소)$/.test(getText(status).replace(/\s/g, "")))) return false;
+  const range = getPortalItemDateRange(item);
 
   const today = getSeoulTodayParts(now);
   const todayKey = dateKey(Number(today.year), Number(today.month), Number(today.day));
-  return range.end >= todayKey;
+  const iso = String(todayKey).replace(/^(\d{4})(\d{2})(\d{2})$/, "$1-$2-$3");
+  if ((item.startAt && item.startAt > iso) || (item.endAt && item.endAt < iso)) return false;
+  return !range || range.end >= todayKey;
 }
 
 export function filterCurrentPortalItems(items, now = new Date()) {
@@ -153,7 +138,7 @@ export function buildHomeSchedules(groups, now = new Date(), limit = 6) {
       item,
       index,
       dateText: getPortalItemDateText(item),
-      range: getPortalItemDateRange(item, now),
+      range: getPortalItemDateRange(item),
     }))
     .filter(({ item, dateText }) => item?.title && dateText && isCurrentPortalItem(item, now))
     .filter(({ item, dateText }) => {

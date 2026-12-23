@@ -1,3 +1,4 @@
+import { useSeoulDay } from "../components/useSeoulDay.js";
 import { useDeferralCard } from "../components/useDeferralCard.jsx";
 import { nhisPreviewEnabled } from "../lib/nhisCheckups.js";
 import { useEffect, useMemo, useState } from "react";
@@ -7,7 +8,6 @@ import { CURRENT_SCHOOL_YEAR, CURRENT_SEMESTER } from "../config/school.js";
 import { firebaseV2SubmissionItems } from "../data/firebaseV2Navigation.js";
 import {
   INDIVIDUAL_HEALTH_CHECKUP_UPLOAD_BUTTON_LABEL,
-  applyIndividualHealthCheckupDisplay,
 } from "../data/individualHealthCheckupSubmission.js";
 import FirebaseAccessRequestAction from "../components/FirebaseAccessRequestAction.jsx";
 import FirebaseSignInActions from "../components/FirebaseSignInActions.jsx";
@@ -133,7 +133,7 @@ function normalizePortalSubmissionItem(item, index) {
     submissionType,
   };
 
-  return submissionType === "tb" ? applyIndividualHealthCheckupDisplay(normalizedItem) : normalizedItem;
+  return normalizedItem;
 }
 
 function isActiveAssignment(assignment) {
@@ -205,6 +205,7 @@ function SubmissionCard({ item }) {
 }
 
 export default function FirebaseSubmissionsPage() {
+  const day = useSeoulDay();
   const [user, setUser] = useState(null);
   const [profile, setProfile] = useState(null);
   const [assignmentResult, setAssignmentResult] = useState(null);
@@ -275,7 +276,7 @@ export default function FirebaseSubmissionsPage() {
     async function loadItems() {
       setItemsState({ status: "loading", message: "" });
       try {
-        const portal = await fetchPortalUploads();
+        const portal = await fetchPortalUploads(undefined, { forceRefresh: true });
         const nextItems = (portal?.uploads || [])
           .map(normalizePortalSubmissionItem)
           .filter(Boolean);
@@ -298,7 +299,7 @@ export default function FirebaseSubmissionsPage() {
     return () => {
       shouldIgnore = true;
     };
-  }, [user]);
+  }, [user, day]);
 
   const handleMicrosoftSignIn = async () => {
     setIsWorking(true);

@@ -10,7 +10,11 @@ function fetchNoStore(url, signal) {
 }
 
 function readCachedPortalValue(cacheKey) {
-  return portalCache.get(cacheKey)?.value || null;
+  const cached = portalCache.get(cacheKey);
+  if (!cached || Date.now() - cached.updatedAt >= PORTAL_CACHE_TTL_MS) return null;
+  const { year, month, day } = getSeoulDateParts(new Date(cached.updatedAt));
+  if (Date.now() > seoulDateBoundary(+year, +month, +day, "end").getTime()) return null;
+  return cached.value;
 }
 
 function waitForPortalRequest(request, signal) {
@@ -39,14 +43,9 @@ function requestPortalValue(cacheKey, loader) {
 }
 
 function loadCachedPortalValue(cacheKey, loader, signal, { forceRefresh = false } = {}) {
-  const cached = portalCache.get(cacheKey);
+  const cached = readCachedPortalValue(cacheKey);
   if (cached && !forceRefresh) {
-    if (Date.now() - cached.updatedAt >= PORTAL_CACHE_TTL_MS) {
-      requestPortalValue(cacheKey, loader).catch((error) => {
-        console.warn("[portal] background refresh failed", error);
-      });
-    }
-    return Promise.resolve(cached.value);
+    return Promise.resolve(cached);
   }
 
   return waitForPortalRequest(requestPortalValue(cacheKey, loader), signal);

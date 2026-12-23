@@ -1,6 +1,6 @@
 import { getFirebaseAdminAuth, getFirebaseAdminDb } from "./firebaseAdmin.js";
 import { getAssignmentId, getBearerToken, readJsonBody } from "./staffDirectory.js";
-import { readSubmissionConfig, saveRegistrationConfig, saveSubmissionCard, SubmissionConfigError } from "./submissionConfig.js";
+import { submissionWindow, readSubmissionConfig, saveRegistrationConfig, saveSubmissionCard, SubmissionConfigError } from "./submissionConfig.js";
 
 const ADMIN_ROLES = new Set(["health_teacher", "admin"]);
 
@@ -19,7 +19,7 @@ export async function handleSubmissionConfigResource(req, res, { auth, db, conte
     }
     if (req.method === "GET") {
       const { cards, registration, adminRecords } = await readSubmissionConfig(database, { context });
-      return res.status(200).json({ ok: true, cards, registration, workflow: adminRecords.filter((item) => item.kind === "legacy_item") });
+      return res.status(200).json({ ok: true, cards: cards.map(card => ({ ...card, window: submissionWindow(card) })), registration, workflow: adminRecords.filter((item) => item.kind === "legacy_item") });
     }
     const body = await readJsonBody(req, { maxBytes: 20_000 });
     const result = body.action === "registration"

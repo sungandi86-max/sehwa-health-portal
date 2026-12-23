@@ -110,7 +110,7 @@ export default async function handler(req, res, { db, context = process.env, now
     try {
       const [type, responseKey] = CMS_FALLBACK_TYPES[fallbackType];
       const items = await readCms(db || getFirebaseAdminDb(), { context });
-      return res.status(200).json({ updatedAt: new Date().toISOString(), [responseKey]: cmsPublicItems(items, type) });
+      return res.status(200).json({ updatedAt: new Date().toISOString(), [responseKey]: cmsPublicItems(items, type, now) });
     } catch (error) {
       return jsonError(res, error instanceof CmsInputError ? 503 : 500, "콘텐츠 저장소를 확인할 수 없습니다.");
     }

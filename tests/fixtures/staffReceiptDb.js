@@ -35,11 +35,17 @@ export function staffReceiptDb(projectId = "isolated-health-qa") {
 export function staffReceiptTestOptions(options, context) {
   const runtime = context.APP_ENV || (context.VERCEL_ENV === "production" ? "production" : "unknown");
   const db = staffReceiptDb(runtime === "production" ? "sehwa-health-portal-v2" : "isolated-health-qa");
-  const bound = { ...options, context: { ...context, ...(runtime === "qa" ? { QA_FIREBASE_PROJECT_ID: "isolated-health-qa" } : {}) } };
+  const bound = { loadSubmissionConfig: openSubmissionConfig, ...options, context: { ...context, ...(runtime === "qa" ? { QA_FIREBASE_PROJECT_ID: "isolated-health-qa" } : {}) } };
   for (const name of ["verifyStaff", "verifyTb"]) if (options[name]) bound[name] = async (...args) => {
     const value = await options[name](...args);
     return value.ok ? { ...value, db: value.db?.runTransaction ? value.db : db,
       submitter: value.submitter || { uid: "mock-approved-uid", email: "mock@example.invalid", displayName: "synthetic" } } : value;
   };
   return bound;
+}
+
+export async function openSubmissionConfig() {
+  return { registration: {}, cards: ["cpr", "tb", "student_tb_reply"].map((canonicalType) => ({
+    canonicalType, active: true, visible: true, endAt: "2099-12-31", cprWindowReset: true,
+  })) };
 }

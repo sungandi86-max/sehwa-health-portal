@@ -1,3 +1,4 @@
+import { fetchPortalUploads } from "./portalContent.js";
 import { clientFirestoreResource } from "./firestoreResources.js";
 import { collection, doc, getDoc, getDocs, query, where } from "firebase/firestore";
 import { db } from "./firebase.js";
@@ -35,11 +36,11 @@ const HOURLY_INSTRUCTOR_POSITIONS = new Set(["강사", "시간강사"]);
 
 const TASK_ACTIONS = {
   "tb-screening-2026": {
-    href: "/firebase-submit/tb",
+    type: "tb", href: "/firebase-submit/tb",
     label: "개별 건강검진 확인서 제출",
   },
   "cpr-training-2026": {
-    href: "/firebase-submit/cpr",
+    type: "cpr", href: "/firebase-submit/cpr",
     label: "이수증 제출",
   },
 };
@@ -110,7 +111,8 @@ export function getStaffStatusLabel(status, taskId = "") {
 
 export async function getMyStaffSubmissionStatus(staffId) {
   const taskIdSet = new Set(STAFF_STATUS_TASK_IDS);
-  const [taskSnapshot, statusSnapshot] = await Promise.all([
+  const [portal, taskSnapshot, statusSnapshot] = await Promise.all([
+    fetchPortalUploads().catch(() => null),
     getDocs(collection(db, clientFirestoreResource(db, "tasks"))),
     getDocs(query(collection(db, clientFirestoreResource(db, "statuses")), where("staffId", "==", staffId))),
   ]);
@@ -138,7 +140,7 @@ export async function getMyStaffSubmissionStatus(staffId) {
         ...task,
         status,
         statusLabel: getStaffStatusLabel(status, task.taskId),
-        action: TASK_ACTIONS[task.taskId] || null,
+        action: portal?.uploads?.some((card) => card.canonicalType === TASK_ACTIONS[task.taskId]?.type) ? TASK_ACTIONS[task.taskId] : null,
         syncedAt: statusItem?.syncedAt || null,
         screening: task.taskId === TB_SCREENING_TASK_ID ? normalizeTbScreening(statusItem?.screening) : null,
         training: task.taskId === CPR_TRAINING_TASK_ID ? normalizeCprTraining(statusItem?.training) : null,

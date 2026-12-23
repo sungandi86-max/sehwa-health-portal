@@ -14,13 +14,12 @@ import {
   INDIVIDUAL_HEALTH_CHECKUP_TARGET,
   INDIVIDUAL_HEALTH_CHECKUP_TITLE,
   INDIVIDUAL_HEALTH_CHECKUP_UPLOAD_BUTTON_LABEL,
-  applyIndividualHealthCheckupDisplay,
 } from "../data/individualHealthCheckupSubmission.js";
 import { getStaffDisplayName, getStaffRoleDisplay } from "../lib/staffIdentity.js";
 import { inferSubmissionStaffType } from "../lib/staffType.js";
 import { createTbSubmission, validateSelectableSubmissionFile as validateSubmissionFile } from "../lib/staffSubmissions.js";
 import { getStaffSubmissionTaskStatus, TB_SCREENING_TASK_ID } from "../lib/staffSubmissionStatus.js";
-import { getSubmissionItem } from "../lib/submissionItems.js";
+import { useSubmissionCard } from "../components/useSubmissionCard.js";
 
 const DEFAULT_ITEM = {
   title: INDIVIDUAL_HEALTH_CHECKUP_TITLE,
@@ -113,41 +112,12 @@ function TbStatusGate({ staffId, forceCompleted, children }) {
 }
 
 export default function FirebaseTbSubmitPage() {
-  const [item, setItem] = useState(DEFAULT_ITEM);
+  const { item, message } = useSubmissionCard("tb", DEFAULT_ITEM);
   const [checkupDate, setCheckupDate] = useState("");
   const [documentType, setDocumentType] = useState("");
   const [file, setFile] = useState(null);
-  const [loadState, setLoadState] = useState({ status: "loading", message: "" });
   const [submitState, setSubmitState] = useState({ status: "idle", message: "" });
   const [completedAfterSubmit, setCompletedAfterSubmit] = useState(false);
-
-  useEffect(() => {
-    let shouldIgnore = false;
-
-    async function loadItem() {
-      setLoadState({ status: "loading", message: "" });
-      try {
-        const tbItem = await getSubmissionItem("tb");
-        if (shouldIgnore) return;
-        setItem(tbItem ? applyIndividualHealthCheckupDisplay(tbItem) : DEFAULT_ITEM);
-        setLoadState({ status: tbItem ? "success" : "empty", message: "" });
-      } catch (error) {
-        if (shouldIgnore) return;
-        setLoadState({
-          status: error?.code === "permission-denied" ? "permission-denied" : "error",
-          message:
-            error?.code === "permission-denied"
-              ? "제출 항목 정보를 읽을 수 없습니다. Firestore 보안 규칙을 확인해 주세요."
-              : "제출 항목 정보를 불러오지 못했습니다. 잠시 후 다시 시도해 주세요.",
-        });
-      }
-    }
-
-    loadItem();
-    return () => {
-      shouldIgnore = true;
-    };
-  }, []);
 
   const handleFileChange = (event) => {
     const selectedFile = event.target.files?.[0] || null;
@@ -196,6 +166,12 @@ export default function FirebaseTbSubmitPage() {
   return (
     <FirebaseStaffSubmissionAccessGate>
       {({ user, assignment, staffIdentity, displayName }) => {
+        if (!item) return (
+          <FirebaseV2PageShell label="교직원 업무" title="제출·신청·보고 센터" displayName={displayName}>
+            <p role="status" className="p-4 text-sm">{message}</p>
+            <a className="font-semibold text-[#0D4EA6]" href="/firebase-submissions">접수 중인 업무 보기</a>
+          </FirebaseV2PageShell>
+        );
         const submitterName = getStaffDisplayName({ identity: staffIdentity, displayName, user });
         const submitterRole = getStaffRoleDisplay({ assignment, identity: staffIdentity });
         const staffType = inferSubmissionStaffType({ assignment, identity: staffIdentity });
@@ -237,11 +213,6 @@ export default function FirebaseTbSubmitPage() {
                   <dd className="mt-1 whitespace-pre-line font-medium">{item.guideText || "-"}</dd>
                 </div>
               </dl>
-              {loadState.status === "permission-denied" || loadState.status === "error" ? (
-                <p className="mt-4 rounded-2xl bg-[#FFF7F7] px-4 py-3 text-sm font-semibold text-[#B42318]">
-                  {loadState.message}
-                </p>
-              ) : null}
             </aside>
 
             <form
