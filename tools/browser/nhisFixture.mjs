@@ -1,6 +1,8 @@
 import { makeNhisDeferralXlsx, nhisDeferralInScope, nhisExportFilename, NHIS_XLSX_TYPE } from "../../server/lib/nhisDeferralXlsx.js";
+import { makeSyntheticEdiPdf, sampleEdiDepartment, sampleEdiName } from "./nhisEdiFixture.mjs";
 
 const sessions = new Map();
+let samplePdf;
 const phases = {
   spring: "2026-02-10",
   autumn: "2026-11-25",
@@ -19,7 +21,7 @@ function createFixture() {
     const eligibilityState = kind === 2 ? "not_eligible" : kind === 3 ? "unknown" : "eligible";
     const plan = kind === 4 ? "combined" : kind === 0 ? "already_examined" : kind === 5 ? "nhis" : "undecided";
     const yearEnd = [5, 6].includes(kind) ? { choice: "defer_requested" } : null;
-    return { staffId, name: `합성 교직원 ${index + 1}`, department: ["연구부", "교무부", "행정실"][index % 3],
+    return { staffId, name: index >= 20 && index < 59 ? sampleEdiName(index - 20) : `합성 교직원 ${index + 1}`, department: sampleEdiDepartment(index),
       position: index % 3 === 2 ? "행정 담당" : "교사", revision: 1, eligibilityState, ediState, yearEnd,
       edi: ediState === "unknown" ? null : { state: ediState, asOf: "2026-11-10" },
       ediUpdatedAt: ediState === "unknown" ? null : "2026-11-10T03:00:00Z",
@@ -33,6 +35,14 @@ function createFixture() {
 
 export async function nhisFixtureMiddleware(req, res, next) {
   const url = new URL(req.url, "http://127.0.0.1");
+  if (req.method === "GET" && url.pathname === "/fixture-api/nhis-sample.pdf") {
+    try {
+      samplePdf ??= makeSyntheticEdiPdf();
+      res.setHeader("Content-Type", "application/pdf");
+      res.setHeader("Content-Disposition", 'attachment; filename="nhis-edi-synthetic.pdf"');
+      return res.end(Buffer.from(await samplePdf));
+    } catch { res.statusCode = 500; return res.end(); }
+  }
   if (url.pathname !== "/fixture-api/nhis") return next();
   const send = (status, body) => {
     res.statusCode = status;
@@ -87,6 +97,18 @@ export async function nhisFixtureMiddleware(req, res, next) {
       return send(200, { grant: { active: false, revision: 0, ...grants.get(row.staffId), canGrant: row.canGrant } });
     }
     if (!management) return denied();
+    if (scope === "ediComparison") {
+      const counts = { newlyExamined: 0, stillNotExamined: 0, newlyNotEligible: 0, notConfirmed: 0 };
+      for (const person of roster) {
+        const entry = (rounds.get(person.staffId) ?? (person.edi ? [person.edi] : [])).find((round) => round.asOf === query.get("asOf"));
+        if (!entry) { counts.notConfirmed++; continue; }
+        const state = entry.latestCorrection?.state ?? entry.state;
+        if (state === "examined" && entry.previous?.state !== "examined") counts.newlyExamined++;
+        if (state === "not_examined" && entry.previous?.state === "not_examined") counts.stillNotExamined++;
+        if (state === "not_eligible" && entry.previous?.state !== "not_eligible") counts.newlyNotEligible++;
+      }
+      return send(200, { counts });
+    }
     if (scope === "management") {
       const after = query.get("after") || "";
       const remaining = roster.filter((row) => row.staffId > after);
@@ -121,7 +143,7 @@ export async function nhisFixtureMiddleware(req, res, next) {
     }
     const { action, values, expectedRevision, staffId, targetUid, requestId } = JSON.parse(body);
     if ((["settings", "grant", "revoke", "evidence"].includes(action) && !health)
-      || (["edi", "ediCorrect"].includes(action) && !management) || (action === "deferral" && !clerk)) return denied();
+      || (["edi", "ediCorrect"].includes(action) && !management) || (["ediImport", "deferral"].includes(action) && !clerk)) return denied();
     if (receipts.has(`${role}:${requestId}`)) return send(200, { duplicate: true });
     if (action === "settings") {
       if (fixture.window.revision !== expectedRevision) return conflict();
@@ -135,19 +157,22 @@ export async function nhisFixtureMiddleware(req, res, next) {
       const personal = ["survey", "yearEnd"].includes(action);
       const row = personal ? self : rowOf(staffId);
       if (!row || (personal && (staffId || !open(fixture.window[action])))) return denied();
+      if (action === "ediImport" && row.edi?.asOf === values.asOf && row.edi.state === values.state) return send(200, { duplicate: true });
       if (row.revision !== expectedRevision) return conflict();
       if (action === "survey") {
         Object.assign(row, { survey: values, eligibilityState: values.eligibility, planState: values.plan, surveyResponseState: "answered" });
       } else if (action === "yearEnd") {
         if (row.ediState !== "not_examined" || row.deferral) return conflict();
         row.yearEnd = { ...values, requestedDate: today };
-      } else if (action === "edi" || action === "ediCorrect") {
+      } else if (["edi", "ediCorrect", "ediImport"].includes(action)) {
         const old = row.edi;
-        if ((old?.asOf && values.asOf < old.asOf) || (action === "edi" && old?.asOf === values.asOf)
-          || (action === "ediCorrect" && (old?.asOf !== values.asOf || old.state === values.state))) return conflict();
+        const correction = action === "ediCorrect" || action === "ediImport" && values.confirmedCorrection;
+        if ((old?.asOf && values.asOf < old.asOf) || (!correction && old?.asOf === values.asOf)
+          || (correction && (old?.asOf !== values.asOf || old.state === values.state))) return conflict();
         const history = rounds.get(staffId) ?? (old ? [old] : []);
-        rounds.set(staffId, action === "edi" ? [values, ...history] : [{ ...history[0], latestCorrection: values }, ...history.slice(1)]);
-        Object.assign(row, { edi: values, ediState: values.state, ediUpdatedAt: `${today}T03:00:00Z` });
+        const edi = { asOf: values.asOf, state: values.state };
+        rounds.set(staffId, !correction ? [{ ...edi, previous: old }, ...history] : [{ ...history[0], latestCorrection: edi }, ...history.slice(1)]);
+        Object.assign(row, { edi, ediState: values.state, ediUpdatedAt: `${today}T03:00:00Z` });
       } else if (action === "evidence") row.evidenceState = "verified";
       else if (action === "deferral") {
         if (row.yearEnd?.choice !== "defer_requested" || (row.deferral ? row.deferral.state !== "processing" || values.state === "processing" : values.state !== "processing")) return conflict();

@@ -268,6 +268,40 @@ test("deferral workbook auto filter spans all output rows, including header-only
   }
 });
 
+test("PDF import is clerk-only, rejects identifiers and stale writes, and records no duplicate rounds", async () => {
+  const { change, store, records } = fixture();
+  const target = { targetUid: clerk.uid, staffId: clerk.staffId };
+  const person = { staffId: staff.staffId };
+  const values = { asOf: "2026-11-16", received: "2026-11-16", printed: "2026-11-21", state: "examined", confirmedCorrection: false };
+  await assert.rejects(change(teacher, "ediImport", 0, values, person), { status: 403 });
+  await assert.rejects(change(clerk, "ediImport", 0, values, person), { status: 403 });
+  await change(teacher, "grant", 0, { confirmed: true }, target);
+  await assert.rejects(change(clerk, "ediImport", 0, { ...values, nationalId: "000000-0000000" }, person), { status: 400 });
+  await assert.rejects(change(clerk, "ediImport", 0, { ...values, received: "2025-11-16" }, person), { status: 400 });
+  await change(clerk, "ediImport", 0, values, person);
+  const retry = await change(clerk, "ediImport", 1, values, { ...person, requestId: "different-retry-id" });
+  assert.equal(retry.duplicate, true);
+  await assert.rejects(change(clerk, "ediImport", 1, { ...values, state: "not_examined" }, person), { status: 409 });
+  await change(clerk, "ediImport", 1, { ...values, state: "not_examined", confirmedCorrection: true }, person);
+  const replay = await change(clerk, "ediImport", 2, { ...values, confirmedCorrection: true }, person);
+  assert.equal(replay.duplicate, true);
+  assert.equal(records.get("nhis_records_qa/2026_S1").edi.state, "not_examined");
+  await assert.rejects(change(clerk, "ediImport", 2, { ...values, asOf: "2026-11-15" }, person), { status: 409 });
+  await assert.rejects(change(clerk, "ediImport", 2, { ...values, received: "2026-11-10", asOf: "2026-11-17" }, person), { status: 409 });
+  const round = records.get("nhis_records_qa/2026_S1/ediRounds/2026-11-16");
+  assert.deepEqual(round.source, { type: "edi_pdf", received: values.received, printed: values.printed });
+  assert.equal(round.latestCorrection.actor, clerk.staffId);
+  assert.equal(round.latestCorrection.previous.state, "examined");
+  assert.equal([...records.keys()].filter((key) => key.includes("/ediRounds/") && !key.includes("/corrections/")).length, 1);
+  const directory = async () => [staff, clerk].map(({ staffId }) => ({ staffId, employmentStatus: "재직" }));
+  const compare = { scope: "ediComparison", calendarYear: 2026, asOf: values.asOf };
+  await assert.rejects(store.get(staff, compare, directory, time), { status: 403 });
+  assert.deepEqual((await store.get(teacher, compare, directory, time)).counts,
+    { newlyExamined: 0, stillNotExamined: 0, newlyNotEligible: 0, notConfirmed: 1 });
+  await change(teacher, "revoke", 1, { confirmed: true }, target);
+  await assert.rejects(change(clerk, "ediImport", 2, values, person), { status: 403 });
+});
+
 test("deferral export enforces clerk delegation, canonical scope and literal XLSX cells", async () => {
   const { db, records, change } = fixture();
   const target = { targetUid: clerk.uid, staffId: clerk.staffId };

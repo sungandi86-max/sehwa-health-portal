@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { Clipboard, Download, Search } from "lucide-react";
 import { Navigate } from "react-router-dom";
 import FirebaseStaffSubmissionAccessGate from "../components/FirebaseStaffSubmissionAccessGate.jsx";
+import NhisEdiImport, { NhisEdiComparison } from "../components/NhisEdiImport.jsx";
 import { PortalBackToHome, PortalPageHeader, PortalPageLayout } from "../components/PortalSubpageLayout.jsx";
 import { filterNhisRoster, nextDeferralState, nhisCalendarYear, nhisPreviewEnabled, requestNhis, summarizeNhisRoster } from "../lib/nhisCheckups.js";
 
@@ -272,7 +273,7 @@ function RowDetail({ item, year, today, capabilities, request, busy, save, queue
   </div>;
 }
 
-function Management({ data, capabilities: cap, staffPreview, year, request, busy, save, saveBatch, notify, tab, setTab }) {
+function Management({ data, capabilities: cap, staffPreview, year, request, busy, setBusy, save, saveBatch, notify, tab, setTab }) {
   const [filter, setFilter] = useState("all");
   const [search, setSearch] = useState("");
   const [selected, setSelected] = useState([]);
@@ -360,6 +361,11 @@ function Management({ data, capabilities: cap, staffPreview, year, request, busy
           placeholder={null} value={filter} onChange={(event) => { setFilter(event.target.value); setLimit(20); }} />
       </div>
       {summary && <p className="text-xs text-[#43556D]">전체 {items.length}명 · 검색 결과 {visible.length}명 · 현재 표시 {shown.length}명</p>}
+      {tab === "edi" && cap.clerk && <NhisEdiImport items={items} year={year} today={data.today} request={request}
+        busy={busy || loading || Boolean(error)} setBusy={setBusy} refresh={() => load(new AbortController().signal)}
+        button={button} field={field} primary={primary} />}
+      {(tab === "edi" || tab === "all" && cap.health) && <NhisEdiComparison year={year} latest={summary?.asOf} today={data.today}
+        revision={items} request={request} button={button} field={field} />}
       {tab === "deferral" && <p className="text-sm">처리 대기·진행 {scope.filter(nextDeferralState).length}명 · 처리 완료 {scope.filter((row) => row.deferral?.state === "edi_processed").length}명 · 미처리 종결 {scope.filter((row) => row.deferral?.state === "closed_unprocessed").length}명</p>}
       {tab === "deferral" && <div className="grid items-end gap-2 sm:grid-cols-3">
         <Select label="유예 처리 필터" options={{ all: "전체", pending: "처리 대기·진행", completed: "처리 완료" }} placeholder={null}
@@ -400,7 +406,9 @@ function Management({ data, capabilities: cap, staffPreview, year, request, busy
       {tab === "deferral" && cap.clerk && visible.length > 0 && <button type="button" className={button} disabled={busy}
         onClick={() => setSelected(selectedRows.length === visible.length ? [] : visible.map((item) => item.staffId))}>
         {selectedRows.length === visible.length ? "전체 선택 해제" : "검색 결과 전체 선택"}</button>}
-      {error && <p role="alert">{error}</p>}
+      {error && <div className="space-y-2"><p role="alert">{error}</p>
+        <button type="button" className={button} disabled={busy || loading}
+          onClick={() => load(new AbortController().signal)}>명단 다시 불러오기</button></div>}
       {loading && <p role="status">대상자를 불러오는 중입니다.</p>}
       {!loading && !visible.length && <p className="text-sm">조건에 해당하는 대상자가 없습니다.</p>}
       <div role="table" aria-label="교직원 검진 현황" className="divide-y divide-[#DDEAE7]">
@@ -507,7 +515,7 @@ export function NhisWorkspace({ initialYear = nhisCalendarYear(), initialMode = 
     {data && mode === "self" && <SelfPanel key={`${year}-${version}`} data={data} year={year} busy={busy} save={save} />}
     {caps?.management && mode === "management" &&
       <Management key={`${year}-${version}-${role}`} data={data} capabilities={{ health: role === "health", clerk: role === "clerk" && caps.clerk }}
-        staffPreview={role === "preview"} year={year} request={request} busy={busy} save={save} saveBatch={saveBatch} notify={notify} tab={tab} setTab={setTab} />}
+        staffPreview={role === "preview"} year={year} request={request} busy={busy} setBusy={setBusy} save={save} saveBatch={saveBatch} notify={notify} tab={tab} setTab={setTab} />}
   </PortalPageLayout>;
 }
 

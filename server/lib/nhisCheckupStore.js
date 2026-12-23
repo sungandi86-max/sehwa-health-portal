@@ -169,8 +169,27 @@ export function createNhisStore(db, context) {
           });
         return { items: rows, assigned };
       }
-      check(["management", "rounds", "evidence"].includes(input.scope) && (input.after === undefined || id(input.after)));
+      check(["management", "rounds", "evidence", "ediComparison"].includes(input.scope) && (input.after === undefined || id(input.after)));
       if (!manager(actor, read(await grantRef(actor.uid).get()))) fail(403, "공단검진 관리 권한이 필요합니다.");
+      if (input.scope === "ediComparison") {
+        check(yearDate(input.asOf, year) && input.asOf <= today(timestamp));
+        const active = (await readActiveStaff()).filter((person) => person.employmentStatus === "재직");
+        check(active.every((person) => id(person.staffId)) && new Set(active.map((person) => person.staffId)).size === active.length);
+        const counts = { newlyExamined: 0, stillNotExamined: 0, newlyNotEligible: 0, notConfirmed: 0 };
+        for (let i = 0; i < active.length; i += 100) {
+          const docs = await db.getAll(...active.slice(i, i + 100)
+            .map(({ staffId }) => recordRef(year, staffId).collection("ediRounds").doc(input.asOf)));
+          for (const doc of docs) {
+            const record = read(doc);
+            if (!record) { counts.notConfirmed++; continue; }
+            const state = record.latestCorrection?.state ?? record.state;
+            if (state === "examined" && record.previous?.state !== "examined") counts.newlyExamined++;
+            if (state === "not_examined" && record.previous?.state === "not_examined") counts.stillNotExamined++;
+            if (state === "not_eligible" && record.previous?.state !== "not_eligible") counts.newlyNotEligible++;
+          }
+        }
+        return { counts };
+      }
       if (input.scope === "evidence") {
         if (!health(actor)) fail(403, "보건교사 권한이 필요합니다.");
         check(id(input.staffId));
@@ -216,10 +235,11 @@ export function createNhisStore(db, context) {
       const grantAction = ["grant", "revoke"].includes(action);
       const settings = action === "settings";
       const self = ["survey", "yearEnd"].includes(action);
-      check(grantAction || settings || self || ["edi", "ediCorrect", "deferral", "evidence"].includes(action));
+      check(grantAction || settings || self || ["edi", "ediCorrect", "ediImport", "deferral", "evidence"].includes(action));
       const fields = { grant: ["confirmed"], revoke: ["confirmed"], settings: ["survey", "yearEnd"],
         survey: ["eligibility", "plan", "month", "plannedDate"], yearEnd: ["choice", "plannedDate"], edi: ["asOf", "state"],
-        ediCorrect: ["asOf", "state"], deferral: ["state", "processedDate"], evidence: ["submissionId"] };
+        ediCorrect: ["asOf", "state"], ediImport: ["asOf", "state", "received", "printed", "confirmedCorrection"],
+        deferral: ["state", "processedDate"], evidence: ["submissionId"] };
       check(Object.keys(values).every((key) => fields[action].includes(key)));
       if (settings) for (const period of [values.survey, values.yearEnd]) {
         check(period && typeof period === "object" && !Array.isArray(period) && Object.keys(period).every((key) => ["start", "end"].includes(key)));
@@ -229,29 +249,41 @@ export function createNhisStore(db, context) {
       if (self && input.staffId !== undefined && input.staffId !== actor.staffId) fail(403, "본인 기록만 응답할 수 있습니다.");
       if ((grantAction || settings || action === "evidence") && !health(actor)) fail(403, "보건교사 권한이 필요합니다.");
       if (action === "evidence" && environment === "production") fail(409, "확인서 유형 검증 전에는 기존 확인서를 연결할 수 없습니다.");
-      const edi = ["edi", "ediCorrect"].includes(action);
+      const importing = action === "ediImport";
+      const edi = importing || ["edi", "ediCorrect"].includes(action);
+      const canWrite = (grant) => importing || !edi ? enabledGrant(grant, actor) : mayWriteEdi(actor, grant);
+      if (importing) check(yearDate(values.received, year) && yearDate(values.printed, year) && yearDate(values.asOf, year)
+        && values.asOf <= values.printed && values.received <= values.printed && values.printed <= today(timestamp)
+        && typeof values.confirmedCorrection === "boolean" && oneOf(values.state, ["examined", "not_examined", "not_eligible"]));
       if (edi || action === "deferral") {
         const grant = read(await grantRef(actor.uid).get());
-        if (!(edi ? mayWriteEdi(actor, grant) : enabledGrant(grant, actor))) fail(403, "EDI 처리 권한이 필요합니다.");
+        if (!canWrite(grant)) fail(403, "EDI 처리 권한이 필요합니다.");
       }
       if (grantAction) check(values.confirmed === true && id(input.targetUid) && input.targetUid !== actor.uid && id(staffId));
       if (!grantAction && !settings) check(id(staffId));
-      if (["grant", "edi", "ediCorrect", "deferral", "evidence"].includes(action)) await validateStaff(staffId);
+      if (edi || ["grant", "deferral", "evidence"].includes(action)) await validateStaff(staffId);
       const ref = grantAction ? grantRef(input.targetUid) : settings ? collection("settings").doc(String(year))
         : collection("records").doc(`${year}_${staffId}`);
       const fingerprint = JSON.stringify([action, staffId ?? null, expectedRevision, Object.keys(values).sort().map((key) => [key, values[key]])]);
       return db.runTransaction(async (tx) => {
         if (edi || action === "deferral") {
           const grant = read(await tx.get(grantRef(actor.uid)));
-          if (!(edi ? mayWriteEdi(actor, grant) : enabledGrant(grant, actor))) fail(403, "EDI 처리 권한이 필요합니다.");
+          if (!canWrite(grant)) fail(403, "EDI 처리 권한이 필요합니다.");
         }
-        const receipt = ref.collection("requests").doc(`${actor.uid}.${requestId}`);
+        const receiptId = importing
+          ? `edi-pdf.${values.asOf}.${values.received}.${values.printed}.${values.state}`
+          : `${actor.uid}.${requestId}`;
+        const receipt = ref.collection("requests").doc(receiptId);
         const prior = read(await tx.get(receipt));
         if (prior) {
-          if (prior.fingerprint !== fingerprint) fail(409, "이미 사용한 요청 번호입니다.");
+          if (!importing && prior.fingerprint !== fingerprint) fail(409, "이미 사용한 요청 번호입니다.");
           return { revision: prior.revision, duplicate: true };
         }
         const current = read(await tx.get(ref)) || {};
+        if (importing && current.edi?.asOf > values.received) fail(409, "PDF가 최근 확인 기록보다 이전 자료입니다.");
+        if (importing && current.edi?.asOf === values.asOf && current.edi.state === values.state) {
+          return { revision: current.revision, duplicate: true };
+        }
         if ((current.revision || 0) !== expectedRevision) fail(409, "다른 변경이 저장되었습니다. 새로고침해 주세요.");
         let change;
         if (grantAction) {
@@ -292,13 +324,14 @@ export function createNhisStore(db, context) {
           if (current.edi?.asOf > asOf) fail(409, "최근 확인보다 이전 회차입니다.");
           const round = ref.collection("ediRounds").doc(asOf);
           const existingRound = read(await tx.get(round));
-          if (action === "ediCorrect") {
+          if (action === "ediCorrect" || (importing && values.confirmedCorrection)) {
             if (!existingRound || current.edi?.asOf !== asOf || current.edi.state === state) {
               fail(409, "현재 기준일의 기존 EDI 상태와 다른 값만 정정할 수 있습니다.");
             }
           } else if (existingRound) fail(409, "같은 기준일의 EDI 확인이 이미 기록되었습니다.");
           change = { edi: { asOf, state } };
-          const event = { previous: current.edi ?? null, ...change.edi, action, actor: actor.staffId, timestamp };
+          const event = { previous: current.edi ?? null, ...change.edi, action, actor: actor.staffId, timestamp,
+            ...(importing ? { source: { type: "edi_pdf", received: values.received, printed: values.printed } } : {}) };
           if (existingRound) {
             tx.set(round, { ...existingRound, latestCorrection: event });
             tx.create(round.collection("corrections").doc(String(expectedRevision + 1)), event);
@@ -327,6 +360,7 @@ export function createNhisStore(db, context) {
         tx.set(ref, next);
         tx.create(ref.collection("history").doc(String(revision)), {
           action, actor: actor.staffId, timestamp, revision,
+          ...(importing ? { source: { type: "edi_pdf", received: values.received, printed: values.printed } } : {}),
           before: Object.fromEntries(Object.keys(change).map((key) => [key, current[key] ?? null])), after: change,
         });
         tx.create(receipt, { revision, fingerprint });

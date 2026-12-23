@@ -57,7 +57,7 @@ export async function handleNhisCheckupRequest(req, res, {
     const input = req.method === "POST" ? await readJsonBody(req, { maxBytes: 4096 }) : req.query;
     const allowed = req.method === "POST"
       ? ["action", "calendarYear", "staffId", "targetUid", "requestId", "expectedRevision", "values"]
-      : ["resource", "calendarYear", "staffId", "scope", "after", "targetUid"];
+      : ["resource", "calendarYear", "staffId", "scope", "after", "targetUid", "asOf"];
     if (!input || typeof input !== "object" || Array.isArray(input) || Object.keys(input).some((key) => !allowed.includes(key))) {
       return error(400, "공단검진 요청 값을 확인해 주세요.");
     }
