@@ -16,6 +16,12 @@ const planLabels = { nhis: "공단 일반건강검진", combined: "개인 종합
   already_examined: "올해 검진 완료", undecided: "미정" };
 const yearEndLabels = { already_examined: "이미 검진 완료", planned: "연내 검진 예정",
   defer_requested: "유예 신청 희망", contact_requested: "담당자 개별 확인 희망" };
+const selfYearEndLabels = {
+  already_examined: "이미 건강검진을 받았습니다.",
+  planned: "올해 안에 건강검진을 받을 예정입니다.",
+  defer_requested: "올해 검진이 어려워 유예 신청을 희망합니다.",
+  contact_requested: "담당자와 개별 확인이 필요합니다.",
+};
 const deferralLabels = { processing: "처리 중", edi_processed: "EDI 처리 완료", closed_unprocessed: "미처리 종결" };
 const evidenceLabels = { unlinked: "연결 없음", verified: "승인 이력 확인", invalid: "무효", recheck_required: "재확인 필요" };
 const field = "min-h-11 w-full min-w-0 rounded-lg border border-[#CBDDDC] bg-white px-3 py-2 text-sm";
@@ -114,14 +120,15 @@ function SelfStatus({ item, year }) {
   const target = edi === "not_eligible" ? "비대상자 (공단 확인)" : ["examined", "not_examined"].includes(edi)
     ? "대상자 (공단 확인)" : eligibilityLabels[item?.survey?.eligibility] || "미확인";
   const response = item?.yearEnd?.source === "staff_recorded" ? "유예 신청 희망 (담당자 등록)"
-    : yearEndLabels[item?.yearEnd?.choice] || "미응답";
+    : selfYearEndLabels[item?.yearEnd?.choice];
   const metrics = {
     "대상 여부": target,
     "공단 수검 여부": <span className={`inline-block rounded px-2 py-0.5 ${statusClasses[tone]}`}>{official}</span>,
-    "연말 응답": response,
+    "조사 참여 여부": response ? "제출 완료" : "미제출",
     "공단 확인 기준일": item?.edi?.asOf || "미확인",
   };
   const details = [
+    response && `제출 내용: ${response}`,
     !hasNhisEarlySurvey(year) ? `${year}년 연초 조사 미실시` : planLabels[item?.survey?.plan] && `검진 계획: ${planLabels[item.survey.plan]}`,
     plannedTime(item) !== "미등록" && `검진 예정: ${plannedTime(item)}`,
     evidenceLabels[item?.evidenceState] && item.evidenceState !== "unlinked" && `확인서: ${evidenceLabels[item.evidenceState]}`,
@@ -171,16 +178,18 @@ function SelfPanel({ data, year, save, busy }) {
       </form> : <p className="text-sm text-[#43556D]">{periodReason(window?.survey, today)}</p>}
     </section>;
   const yearEnd = <section className={panel}>
-      <h2 className="font-semibold">연말 검진 및 유예 희망 응답</h2>
+      <h2 className="font-semibold">건강검진 현황 및 유예 희망 조사</h2>
       <p className="text-xs text-[#43556D]">{window?.yearEnd ? `${window.yearEnd.start} ~ ${window.yearEnd.end}` : "조사 기간 미설정"}</p>
       {capabilities.yearEnd ? <form onSubmit={(event) => submit(event, "yearEnd", (f) => ({
         choice, plannedDate: f.get("plannedDate") || null,
       }))}>
         <fieldset disabled={busy} className="grid min-w-0 gap-3">
-          <Choices label="연말 응답" name="choice" options={yearEndLabels} value={choice} change={setChoice} cards />
+          <Choices label="현재 검진 상황을 선택해 주세요." name="choice" options={selfYearEndLabels} value={choice} change={setChoice} cards />
           {choice === "planned" && <Input label="검진 예정일" name="plannedDate" {...dates} defaultValue={item?.yearEnd?.plannedDate || ""} required />}
           {choice === "defer_requested" && <p className="text-sm text-[#43556D]">유예 희망 응답은 공단 신청이 아닙니다. 실제 처리 결과는 이 화면에서 확인할 수 있습니다.</p>}
-          <button className={`${primary} h-11 w-full self-start sm:w-auto sm:justify-self-end`} disabled={!choice || busy}>연말 응답 저장</button>
+          <button className={`${primary} h-11 w-full self-start sm:w-auto sm:justify-self-end`} disabled={!choice || busy}>
+            {item?.yearEnd?.choice ? "제출 내용 수정" : "제출하기"}
+          </button>
         </fieldset>
       </form> : <p className="text-sm text-[#43556D]">{periodReason(window?.yearEnd, today, item?.deferral ? "유예 신청 처리가 시작되어 응답을 변경할 수 없습니다." : "공단 미수검으로 확인된 교직원만 응답할 수 있습니다.")}</p>}
       {!capabilities.yearEnd && item?.yearEnd?.choice === "defer_requested" && <p className="text-sm text-[#43556D]">유예 희망 응답은 공단 신청이 아닙니다. 실제 처리 결과는 이 화면에서 확인할 수 있습니다.</p>}

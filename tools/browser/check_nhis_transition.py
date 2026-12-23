@@ -32,7 +32,7 @@ with sync_playwright() as pw, pw.chromium.launch(channel="chrome", headless=True
         page.get_by_role("button", name="선택 대상 직접 등록").click()
         expect(page.get_by_text("저장 2건", exact=False)).to_be_visible()
         page.goto(f"{base}/fixture/nhis?role=staff&phase=autumn")
-        expect(page.get_by_text("유예 신청 희망 (담당자 등록)", exact=True)).to_be_visible()
+        expect(page.get_by_text("제출 내용: 유예 신청 희망 (담당자 등록)", exact=True)).to_be_visible()
         page.goto(f"{base}/firebase-checkups/nhis?view=edi&role=clerk&phase=autumn")
         page.get_by_role("button", name="유예 신청 관리").click()
         row = page.get_by_role("row").filter(has=page.get_by_text("합성 교직원 2", exact=True))
