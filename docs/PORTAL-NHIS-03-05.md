@@ -21,25 +21,19 @@ verified before any real evidence is accepted. An authenticated hosted Preview
 has not been provisioned here. All Production activation remains outside scope.
 
 Browser verification uses `tools/browser/serve.mjs` on loopback and
-`tools/browser/check_nhis.py` with Chrome, intercepted synthetic responses and
+`tools/browser/check_nhis.py` with Chrome, a synthetic local API and
 non-loopback requests denied. The browser harness does not test real Firebase
 authentication. The server checks and isolated Firestore Emulator suite test
 permissions and actual transaction behavior separately.
 
 ### Interactive local demo
 
-At the repository root, run `node tools/browser/serve.mjs`. In another
-PowerShell terminal with Python Playwright and Chrome available, run:
-
-```powershell
-$env:NHIS_DEMO_ROLE = "staff"  # staff, health, or clerk
-$env:NHIS_DEMO_WIDTH = "1440"  # use 390 for mobile
-python tools/browser/check_nhis.py
-```
-
-Use the Chrome window opened by Playwright so API calls are intercepted.
-No login is required and mock changes reset when the session ends. Resume
-in Playwright Inspector to close the demo; stop the server with Ctrl+C.
+At the repository root, run `node tools/browser/serve.mjs`, then open
+`http://127.0.0.1:4179/fixture/nhis?role=staff&phase=spring` in Chrome.
+The demo toolbar switches roles (`staff`, `health`, `clerk`) and dates
+(`spring` for February 10 or `autumn` for November 25). No Firebase login
+is required. The 80 synthetic rows and any edits are in memory only and
+reset on server restart. `BROWSER_FIXTURE_PORT` overrides the default port.
 
 The historical single-process CPR issue is not addressed. In the final isolated
 run here, NHIS passed (1/1), but the existing CPR concurrent-retry assertion

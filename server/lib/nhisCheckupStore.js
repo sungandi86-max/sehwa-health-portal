@@ -43,6 +43,9 @@ export function createNhisStore(db, context) {
   const yearDate = (value, year) => date(value) && value.startsWith(`${year}-`);
   const windowOpen = (period, time) => period && period.start <= today(time) && today(time) <= period.end;
   const recordRef = (year, staffId) => collection("records").doc(`${year}_${staffId}`);
+  const assignmentsFor = (staffId) => db.collection("user_assignments").where("staffId", "==", staffId);
+  const activeAssignments = (snapshot) => snapshot.docs.map((doc) => ({ ...doc.data(), key: doc.id }))
+    .filter((row) => row.active === true && row.schoolYear === CURRENT_SCHOOL_YEAR && row.semester === CURRENT_SEMESTER);
   async function evidenceState(reader, year, staffId, link) {
     if (!link) return "unlinked";
     try {
@@ -82,9 +85,37 @@ export function createNhisStore(db, context) {
             && target.schoolYear === CURRENT_SCHOOL_YEAR && target.semester === CURRENT_SEMESTER
             && target.roles?.includes("staff") === true } };
       }
+      if (input.scope === "grantCandidates") {
+        if (!health(actor)) fail(403, "보건교사 권한이 필요합니다.");
+        const [directory, assignments, grants] = await Promise.all([
+          readActiveStaff(),
+          db.collection("user_assignments").where("schoolYear", "==", CURRENT_SCHOOL_YEAR).get(),
+          collection("grants").where("active", "==", true).get(),
+        ]);
+        const active = activeAssignments(assignments);
+        const people = new Map();
+        for (const person of directory) {
+          if (!id(person.staffId) || people.has(person.staffId)) fail(503, "교직원 명단의 ID를 확인해 주세요.");
+          people.set(person.staffId, person);
+        }
+        const rows = [...people.values()].filter((person) => person.employmentStatus === "재직").map((person) => {
+          const linked = active.filter((row) => row.staffId === person.staffId);
+          const [entry] = linked;
+          const canGrant = linked.length === 1 && entry.uid !== actor.uid && id(entry.uid)
+            && entry.key === getAssignmentId(entry.uid) && entry.roles?.includes("staff") === true;
+          return { staffId: person.staffId, name: person.name, department: person.department, position: person.position,
+            targetUid: canGrant ? entry.uid : null, canGrant,
+            reason: linked.length > 1 ? "중복 연결" : canGrant ? "" : "유효한 교직원 계정 연결 없음" };
+        });
+        const assigned = grants.docs.map((doc) => doc.data()).filter((grant) => id(grant.uid) && id(grant.staffId))
+          .map((grant) => ({ staffId: grant.staffId, targetUid: grant.uid, revision: grant.revision,
+            name: people.get(grant.staffId)?.name ?? grant.staffId, active: true }));
+        return { items: rows, assigned };
+      }
       check(["management", "rounds", "evidence"].includes(input.scope) && (input.after === undefined || id(input.after)));
       if (!manager(actor, read(await grantRef(actor.uid).get()))) fail(403, "공단검진 관리 권한이 필요합니다.");
       if (input.scope === "evidence") {
+        if (!health(actor)) fail(403, "보건교사 권한이 필요합니다.");
         check(id(input.staffId));
         const item = read(await recordRef(year, input.staffId).get());
         return { evidenceState: await evidenceState((ref) => ref.get(), year, input.staffId, item?.evidence) };
@@ -106,8 +137,8 @@ export function createNhisStore(db, context) {
         .sort((a, b) => a.staffId < b.staffId ? -1 : 1).slice(0, 101);
       const selected = page.slice(0, 100);
       const snapshots = selected.length ? await db.getAll(...selected.map(({ staffId }) => recordRef(year, staffId))) : [];
-      return { items: selected.map(({ staffId, name, department }, index) => ({
-        ...safe(read(snapshots[index]) ?? { staffId, calendarYear: year, revision: 0 }), name, department,
+      return { items: selected.map(({ staffId, name, department, position }, index) => ({
+        ...safe(read(snapshots[index]) ?? { staffId, calendarYear: year, revision: 0 }), name, department, position,
       })), window, next: page.length > 100 ? selected.at(-1).staffId : null };
     },
 
@@ -158,9 +189,9 @@ export function createNhisStore(db, context) {
         if (grantAction) {
           const assignmentId = getAssignmentId(input.targetUid);
           if (action === "grant") {
-            const assignment = read(await tx.get(db.collection("user_assignments").doc(assignmentId)));
-            if (assignment?.active !== true || assignment.uid !== input.targetUid || assignment.staffId !== staffId
-              || assignment.schoolYear !== CURRENT_SCHOOL_YEAR || assignment.semester !== CURRENT_SEMESTER
+            const matches = activeAssignments(await tx.get(assignmentsFor(staffId)));
+            const [assignment] = matches;
+            if (matches.length !== 1 || assignment.key !== assignmentId || assignment.uid !== input.targetUid
               || !assignment.roles?.includes("staff")) fail(403, "위임 대상의 현재 교직원 연결을 확인해 주세요.");
           } else if (current.staffId !== staffId || current.uid !== input.targetUid) fail(404, "위임 기록을 찾을 수 없습니다.");
           change = { uid: input.targetUid, staffId, assignmentId, active: action === "grant" };
@@ -210,7 +241,8 @@ export function createNhisStore(db, context) {
           check((from === "unprocessed" && values.state === "processing") ||
             (from === "processing" && oneOf(values.state, ["edi_processed", "closed_unprocessed"])));
           if (values.state === "edi_processed") check(yearDate(values.processedDate, year) && values.processedDate <= today(timestamp));
-          change = { deferral: { state: values.state, processedDate: values.state === "edi_processed" ? values.processedDate : null } };
+          change = { deferral: { state: values.state, processedDate: values.state === "edi_processed" ? values.processedDate : null,
+            handledByStaffId: actor.staffId, handledAt: timestamp } };
         } else {
           check(id(values.submissionId));
           let revision;

@@ -1,0 +1,147 @@
+const sessions = new Map();
+const phases = {
+  spring: "2026-02-10",
+  autumn: "2026-11-25",
+};
+const periods = {
+  revision: 1,
+  survey: { start: "2026-01-01", end: "2026-03-31" },
+  yearEnd: { start: "2026-11-01", end: "2026-12-31" },
+};
+
+function createFixture() {
+  const roster = Array.from({ length: 80 }, (_, index) => {
+    const staffId = `DEMO-${String(index + 1).padStart(3, "0")}`;
+    const kind = index % 8;
+    const ediState = ["examined", "not_examined", "not_eligible", "unknown", "not_examined", "not_examined", "not_examined", "examined"][kind];
+    const eligibilityState = kind === 2 ? "not_eligible" : kind === 3 ? "unknown" : "eligible";
+    const plan = kind === 4 ? "combined" : kind === 0 ? "already_examined" : kind === 5 ? "nhis" : "undecided";
+    const yearEnd = [5, 6].includes(kind) ? { choice: "defer_requested" } : null;
+    return { staffId, name: `합성 교직원 ${index + 1}`, department: ["연구부", "교무부", "행정실"][index % 3],
+      position: index % 3 === 2 ? "행정 담당" : "교사", revision: 1, eligibilityState, ediState, yearEnd,
+      edi: ediState === "unknown" ? null : { state: ediState, asOf: "2026-11-10" },
+      surveyResponseState: kind === 3 ? "unanswered" : "answered", planState: kind === 3 ? "unanswered" : plan,
+      survey: kind === 3 ? null : { eligibility: eligibilityState, plan, month: kind === 4 ? 12 : null },
+      evidenceState: kind === 0 ? "verified" : "unlinked",
+      deferral: kind === 6 ? { state: "edi_processed", processedDate: "2026-11-20", handledAt: "2026-11-20T03:00:00Z", handledByStaffId: "DEMO-003" } : null };
+  });
+  return { roster, window: structuredClone(periods), grants: new Map([["DEMO-003", { active: true, revision: 1 }]]), receipts: new Set(), rounds: new Map() };
+}
+
+export async function nhisFixtureMiddleware(req, res, next) {
+  const url = new URL(req.url, "http://127.0.0.1");
+  if (url.pathname !== "/fixture-api/nhis") return next();
+  const send = (status, body) => {
+    res.statusCode = status;
+    res.setHeader("Content-Type", "application/json");
+    res.setHeader("Cache-Control", "no-store");
+    res.end(JSON.stringify({ ok: status === 200, ...body }));
+  };
+  const query = url.searchParams;
+  const role = query.get("role");
+  const phase = query.get("phase");
+  const today = phases[phase];
+  const key = query.get("demo");
+  if (!["staff", "health", "clerk"].includes(role) || !Object.hasOwn(phases, phase) || !/^[a-f0-9-]{36}$/.test(key || "")) {
+    return send(400, { message: "시연 주소를 확인해 주세요." });
+  }
+  if (!sessions.has(key)) {
+    if (sessions.size >= 32) sessions.delete(sessions.keys().next().value);
+    sessions.set(key, createFixture());
+  }
+  const fixture = sessions.get(key);
+  const { roster, grants, rounds, receipts } = fixture;
+  const health = role === "health";
+  const clerk = role === "clerk" && grants.get("DEMO-003")?.active === true;
+  const management = health || clerk;
+  const selfId = { staff: "DEMO-002", health: "DEMO-001", clerk: "DEMO-003" }[role];
+  const scope = query.get("scope");
+  const rowOf = (id) => roster.find((row) => row.staffId === id);
+  const self = rowOf(selfId);
+  const projected = (row) => {
+    if (phase !== "spring") return row;
+    return { ...row, edi: null, ediState: "unknown", yearEnd: null, deferral: null, evidenceState: "unlinked" };
+  };
+  const open = (period) => period.start <= today && today <= period.end;
+  const denied = () => send(403, { message: "이 시연 역할에는 처리 권한이 없습니다." });
+  const conflict = () => send(409, { message: "현재 기록과 일치하지 않습니다. 새로고침해 주세요." });
+  const candidates = roster.map(({ staffId, name, department, position }, index) => ({
+    staffId, name, department, position, canGrant: index > 0 && index < 76, targetUid: `uid-${staffId}`,
+    reason: index >= 78 ? "중복 연결" : index >= 76 || index === 0 ? "유효한 계정 연결 없음" : "",
+  }));
+  if (req.method === "GET") {
+    if (!scope || scope === "self") return send(200, {
+      item: projected(self), today, window: fixture.window,
+      capabilities: { health, clerk, management, survey: open(fixture.window.survey),
+        yearEnd: phase === "autumn" && open(fixture.window.yearEnd) && self.ediState === "not_examined" && !self.deferral },
+    });
+    if (scope === "grantCandidates" || scope === "grant") {
+      if (!health) return denied();
+      if (scope === "grantCandidates") return send(200, { items: candidates,
+        assigned: candidates.filter((row) => grants.get(row.staffId)?.active).map((row) => ({ ...row, ...grants.get(row.staffId) })) });
+      const row = candidates.find((item) => item.staffId === query.get("staffId") && item.targetUid === query.get("targetUid"));
+      if (!row) return denied();
+      return send(200, { grant: { active: false, revision: 0, ...grants.get(row.staffId), canGrant: row.canGrant } });
+    }
+    if (!management) return denied();
+    if (scope === "management") {
+      const after = query.get("after") || "";
+      const remaining = roster.filter((row) => row.staffId > after);
+      const items = remaining.slice(0, 25).map(projected);
+      return send(200, { items, next: remaining.length > items.length ? items.at(-1).staffId : null });
+    }
+    const row = rowOf(query.get("staffId"));
+    if (!row) return denied();
+    if (scope === "evidence") return health ? send(200, { evidenceState: projected(row).evidenceState }) : denied();
+    if (scope === "rounds") return send(200, { items: rounds.get(row.staffId) ?? (projected(row).edi ? [row.edi] : []) });
+    return send(400, {});
+  }
+  if (req.method !== "POST") return send(405, {});
+  try {
+    let body = "";
+    for await (const chunk of req) {
+      body += chunk;
+      if (body.length > 4096) return send(413, {});
+    }
+    const { action, values, expectedRevision, staffId, targetUid, requestId } = JSON.parse(body);
+    if ((["settings", "grant", "revoke", "evidence"].includes(action) && !health)
+      || (["edi", "ediCorrect"].includes(action) && !management) || (action === "deferral" && !clerk)) return denied();
+    if (receipts.has(`${role}:${requestId}`)) return send(200, { duplicate: true });
+    if (action === "settings") {
+      if (fixture.window.revision !== expectedRevision) return conflict();
+      fixture.window = { ...values, revision: expectedRevision + 1 };
+    } else if (action === "grant" || action === "revoke") {
+      const candidate = candidates.find((row) => row.staffId === staffId && row.targetUid === targetUid);
+      if (!values.confirmed || !candidate || (action === "grant" && !candidate.canGrant)) return denied();
+      if ((grants.get(staffId)?.revision ?? 0) !== expectedRevision) return conflict();
+      grants.set(staffId, { active: action === "grant", revision: expectedRevision + 1 });
+    } else {
+      const personal = ["survey", "yearEnd"].includes(action);
+      const row = personal ? self : rowOf(staffId);
+      if (!row || (personal && (staffId || !open(fixture.window[action])))) return denied();
+      if (row.revision !== expectedRevision) return conflict();
+      if (action === "survey") {
+        Object.assign(row, { survey: values, eligibilityState: values.eligibility, planState: values.plan, surveyResponseState: "answered" });
+      } else if (action === "yearEnd") {
+        if (row.ediState !== "not_examined" || row.deferral) return conflict();
+        row.yearEnd = values;
+      } else if (action === "edi" || action === "ediCorrect") {
+        const old = row.edi;
+        if ((old?.asOf && values.asOf < old.asOf) || (action === "edi" && old?.asOf === values.asOf)
+          || (action === "ediCorrect" && (old?.asOf !== values.asOf || old.state === values.state))) return conflict();
+        const history = rounds.get(staffId) ?? (old ? [old] : []);
+        rounds.set(staffId, action === "edi" ? [values, ...history] : [{ ...history[0], latestCorrection: values }, ...history.slice(1)]);
+        Object.assign(row, { edi: values, ediState: values.state });
+      } else if (action === "evidence") row.evidenceState = "verified";
+      else if (action === "deferral") {
+        if (row.yearEnd?.choice !== "defer_requested" || (row.deferral ? row.deferral.state !== "processing" || values.state === "processing" : values.state !== "processing")) return conflict();
+        row.deferral = { ...values, handledByStaffId: selfId, handledAt: `${today}T03:00:00Z` };
+      } else return send(400, {});
+      row.revision++;
+    }
+    receipts.add(`${role}:${requestId}`);
+    return send(200, {});
+  } catch {
+    return send(400, { message: "시연 입력을 확인해 주세요." });
+  }
+}

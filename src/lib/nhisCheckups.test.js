@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { filterNhisRoster, nextDeferralState } from "./nhisCheckups.js";
+import { filterNhisRoster, nextDeferralState, summarizeNhisRoster } from "./nhisCheckups.js";
 
 test("NHIS filters distinguish official non-examination, unanswered and deferral", () => {
   const entries = [
@@ -22,4 +22,13 @@ test("batch processing choices follow existing deferral transitions", () => {
   assert.equal(nextDeferralState({ ...item, deferral: { state: "processing" } }), "edi_processed");
   assert.equal(nextDeferralState({ ...item, deferral: { state: "edi_processed" } }), "");
   assert.equal(nextDeferralState({ yearEnd: { choice: "contact_requested" } }), "");
+});
+
+test("official examination rate requires complete EDI classification at one reference date", () => {
+  const classify = (ediState, asOf = "2026-11-20") => ({ ediState, edi: { asOf } });
+  const rows = [classify("examined"), classify("not_examined"), classify("not_eligible")];
+  assert.equal(summarizeNhisRoster(rows).rate, 50);
+  assert.equal(summarizeNhisRoster([...rows, { ediState: "unknown", planState: "combined" }]).rate, null);
+  assert.equal(summarizeNhisRoster([...rows, classify("examined", "2026-11-21")]).rate, null);
+  assert.equal(summarizeNhisRoster([{ ediState: "unknown", planState: "already_examined" }]).examined, 0);
 });

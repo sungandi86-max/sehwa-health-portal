@@ -14,7 +14,14 @@ function fixture() {
   const records = new Map();
   const read = (path) => ({ exists: records.has(path), data: () => structuredClone(records.get(path)) });
   const ref = (path) => ({ path, collection: (name) => ref(`${path}/${name}`),
-    doc: (key) => ref(`${path}/${key}`), get: async () => read(path) });
+    doc: (key) => ref(`${path}/${key}`), get: async () => read(path),
+    where: (key, operator, value) => {
+      assert.equal(operator, "==");
+      const get = async () => ({ docs: [...records].filter(([name, row]) =>
+        name.startsWith(`${path}/`) && !name.slice(path.length + 1).includes("/") && row[key] === value)
+        .map(([name]) => ({ id: name.slice(path.length + 1), ...read(name) })) });
+      return { get };
+    } });
   let pending = Promise.resolve();
   const db = {
     projectId: "isolated-health-qa", collection: ref, getAll: async (...refs) => refs.map(({ path }) => read(path)),
@@ -22,7 +29,7 @@ function fixture() {
       const run = pending.then(async () => {
         const writes = new Map();
         const result = await callback({
-          get: async ({ path }) => { assert.equal(writes.size, 0, "Firestore requires reads before writes"); return read(path); },
+          get: async (ref) => { assert.equal(writes.size, 0, "Firestore requires reads before writes"); return ref.get(); },
           set: ({ path }, value) => writes.set(path, value),
           create: ({ path }, value) => { assert.ok(!records.has(path) && !writes.has(path)); writes.set(path, value); },
         });
@@ -41,6 +48,19 @@ function fixture() {
     active: true, roles: clerk.roles, schoolYear: CURRENT_SCHOOL_YEAR, semester: CURRENT_SEMESTER });
   return { db, records, change, store };
 }
+
+test("delegation candidate discovery is health-only and a duplicate assignment blocks a grant", async () => {
+  const { change, store, records } = fixture();
+  const directory = async () => [{ staffId: clerk.staffId, name: "Synthetic clerk", employmentStatus: "재직" }];
+  const query = { scope: "grantCandidates", calendarYear: 2026 };
+  await assert.rejects(store.get(staff, query, directory), { status: 403 });
+  assert.equal((await store.get(teacher, query, directory)).items[0].canGrant, true);
+  records.set(`user_assignments/${getAssignmentId("duplicate")}`, {
+    uid: "duplicate", staffId: clerk.staffId, active: true, schoolYear: CURRENT_SCHOOL_YEAR, semester: CURRENT_SEMESTER, roles: ["staff"],
+  });
+  assert.equal((await store.get(teacher, query, directory)).items[0].reason, "중복 연결");
+  await assert.rejects(change(teacher, "grant", 0, { confirmed: true }, { staffId: clerk.staffId, targetUid: clerk.uid }), { status: 403 });
+});
 
 test("server-approved delegation, per-record EDI history, concurrent writes and idempotent retry", async () => {
   const { change, records } = fixture();

@@ -30,17 +30,31 @@ const bundleGroup={groupId:'GROUP-ABC',name:'부서 공동 필수교육',manager
 const bundleCheck=async()=>({ok:true,group:{groupId:bundleGroup.groupId,name:bundleGroup.name,revision:3},items:bundleEvents.map(item=>({eventId:item.eventId,title:item.title,eligible:true,reason:''})),canSubmit:true});
 const bundleSubmit=async()=>({ok:true,eventIds:bundleEvents.map(item=>item.eventId),signedAt:'2026-10-21T07:00:00.000Z',cprProjectionSynced:true});
 const nhisFixtureRequest=async(query,body,signal)=>{
- const params=new URLSearchParams({resource:'nhis-checkups',role:new URLSearchParams(location.search).get('role')||'staff',...query});
- const response=await fetch(`/api/firebase/staff-directory?${params}`,{method:body?'POST':'GET',signal,
+ const page=new URLSearchParams(location.search);
+ const demo=localStorage.getItem('nhisFixtureSession')||crypto.randomUUID();
+ localStorage.setItem('nhisFixtureSession',demo);
+ const params=new URLSearchParams({role:page.get('role')||'staff',phase:page.get('phase')||'spring',demo,...query});
+ const response=await fetch(`/fixture-api/nhis?${params}`,{method:body?'POST':'GET',signal,
   ...(body?{headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}:{})});
  const data=await response.json();
  if(!response.ok)throw Object.assign(new Error(data.message),{status:response.status});
  return data;
 };
+function NhisFixture() {
+ const params=new URLSearchParams(location.search);
+ const role=params.get('role')||'staff';
+ const phase=params.get('phase')||'spring';
+ const link=(nextRole,nextPhase)=>`/fixture/nhis?role=${nextRole}&phase=${nextPhase}`;
+ return <><nav aria-label="합성 시연 전환" className="mx-auto flex max-w-6xl flex-wrap gap-3 px-4 py-2 text-sm">
+  <strong>합성 시연 · {phase==='spring'?'2026-02-10':'2026-11-25'}</strong>
+  <a href={link('staff',phase)}>교직원</a><a href={link('health',phase)}>보건교사</a><a href={link('clerk',phase)}>행정실</a>
+  <a href={link(role,'spring')}>연초 조사</a><a href={link(role,'autumn')}>연말 조사</a>
+ </nav><NhisWorkspace initialYear={2026} initialMode={role==='staff'?'self':'management'} request={nhisFixtureRequest}/></>;
+}
 createRoot(document.getElementById('root')).render(<BrowserRouter><Header/><Routes>
  <Route path="/" element={<Home config={{appName:"합성 온라인 보건실",subtitle:"합성 테스트"}}/>}/>
  <Route path="/my-submission-status" element={<MyStatus/>}/>
- <Route path="/fixture/nhis" element={<NhisWorkspace initialYear={2026} request={nhisFixtureRequest}/>}/>
+ <Route path="/fixture/nhis" element={<NhisFixture/>}/>
  <Route path="/fixture/tb-panel" element={<AdminGate>{()=> <HealthPanel initialSchoolYear={2026} reviewContext={{staffId:"S0",submissionId:"tb-exact",schoolYear:2026,screeningType:"공단 확인서"}}/>}</AdminGate>}/>
  <Route path="/firebase-admin/trainings" element={<TrainingAdmin/>}/>
  <Route path="/firebase-admin/submissions" element={<Submissions/>}/>

@@ -29,12 +29,30 @@ export async function requestNhis(query = {}, body, signal) {
 export function filterNhisRoster(items, filter, search) {
   const term = search.trim().toLocaleLowerCase("ko");
   return items.filter((item) => {
-    const matches = !term || [item.name, item.staffId, item.department].some((value) => String(value || "").toLocaleLowerCase("ko").includes(term));
+    const matches = !term || [item.name, item.staffId, item.department, item.position].some((value) => String(value || "").toLocaleLowerCase("ko").includes(term));
     return matches && (filter === "all"
       || filter === "not_examined" && item.ediState === "not_examined"
       || filter === "unanswered" && item.surveyResponseState === "unanswered"
       || filter === "defer_requested" && item.yearEnd?.choice === "defer_requested");
   });
+}
+
+export function summarizeNhisRoster(items) {
+  const count = (predicate) => items.filter(predicate).length;
+  const eligible = count((row) => ["examined", "not_examined"].includes(row.ediState));
+  const examined = count((row) => row.ediState === "examined");
+  return { eligible, examined, notExamined: eligible - examined,
+    unknown: count((row) => !["examined", "not_examined", "not_eligible"].includes(row.ediState)),
+    planned: count((row) => ["nhis", "combined"].includes(row.planState) || row.yearEnd?.choice === "planned"),
+    unanswered: count((row) => row.surveyResponseState === "unanswered"),
+    deferred: count((row) => row.yearEnd?.choice === "defer_requested"),
+    asOf: items.reduce((latest, row) => row.edi?.asOf > latest ? row.edi.asOf : latest, ""),
+    rate: null,
+    // No complete EDI denominator is known while any in-scope row is unclassified.
+    ...(eligible && count((row) => ["examined", "not_examined", "not_eligible"].includes(row.ediState)) === items.length
+      && items.every((row) => row.edi?.asOf && row.edi.asOf === items[0].edi?.asOf)
+      ? { rate: Math.round(examined * 1000 / eligible) / 10 } : {}),
+  };
 }
 
 export function nextDeferralState(item) {
