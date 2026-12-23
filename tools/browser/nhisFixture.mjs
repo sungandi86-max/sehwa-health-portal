@@ -141,7 +141,7 @@ export async function nhisFixtureMiddleware(req, res, next) {
     }
     const { action, values, expectedRevision, staffId, targetUid, requestId } = JSON.parse(body);
     if ((["settings", "grant", "revoke", "evidence"].includes(action) && !health)
-      || (["edi", "ediCorrect"].includes(action) && !management) || (["ediImport", "deferral"].includes(action) && !clerk)) return denied();
+      || (["edi", "ediCorrect", "ediImport"].includes(action) && !management) || (action === "deferral" && !clerk)) return denied();
     if (receipts.has(`${role}:${requestId}`)) return send(200, { duplicate: true });
     if (action === "settings") {
       if (fixture.window.revision !== expectedRevision) return conflict();
@@ -169,7 +169,8 @@ export async function nhisFixtureMiddleware(req, res, next) {
           || (correction && (old?.asOf !== values.asOf || old.state === values.state))) return conflict();
         const history = rounds.get(staffId) ?? (old ? [old] : []);
         const edi = { asOf: values.asOf, state: values.state };
-        rounds.set(staffId, !correction ? [{ ...edi, previous: old }, ...history] : [{ ...history[0], latestCorrection: edi }, ...history.slice(1)]);
+        const event = { ...edi, actorRole: health ? "health_teacher" : "edi_clerk" };
+        rounds.set(staffId, !correction ? [{ ...event, previous: old }, ...history] : [{ ...history[0], latestCorrection: event }, ...history.slice(1)]);
         Object.assign(row, { edi, ediState: values.state, ediUpdatedAt: `${today}T03:00:00Z` });
       } else if (action === "evidence") row.evidenceState = "verified";
       else if (action === "deferral") {

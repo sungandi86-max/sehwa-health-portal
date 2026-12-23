@@ -30,7 +30,6 @@ export function createNhisStore(db, context) {
   const enabledGrant = (grant, actor) => grant?.active === true && grant.staffId === actor.staffId && grant.uid === actor.uid
     && grant.assignmentId === getAssignmentId(actor.uid) && actor.roles.includes("staff");
   const manager = (actor, grant) => health(actor) || enabledGrant(grant, actor);
-  const mayWriteEdi = (actor, grant) => environment === "production" ? enabledGrant(grant, actor) : manager(actor, grant);
   const safe = (item) => item && ({
     calendarYear: item.calendarYear, staffId: item.staffId, revision: item.revision,
     survey: item.survey ?? null, edi: item.edi ?? null, yearEnd: item.yearEnd ?? null,
@@ -252,7 +251,8 @@ export function createNhisStore(db, context) {
       if (action === "evidence" && environment === "production") fail(409, "확인서 유형 검증 전에는 기존 확인서를 연결할 수 없습니다.");
       const importing = action === "ediImport";
       const edi = importing || ["edi", "ediCorrect"].includes(action);
-      const canWrite = (grant) => importing || !edi ? enabledGrant(grant, actor) : mayWriteEdi(actor, grant);
+      const canWrite = (grant) => edi ? manager(actor, grant) : enabledGrant(grant, actor);
+      const ediActorRole = health(actor) ? "health_teacher" : "edi_clerk";
       if (importing) {
         check(date(values.received) && date(values.printed));
         const dateError = nhisEdiDocumentDateError(values, year, today(timestamp));
@@ -335,7 +335,7 @@ export function createNhisStore(db, context) {
             }
           } else if (existingRound) fail(409, "같은 기준일의 EDI 확인이 이미 기록되었습니다.");
           change = { edi: { asOf, state } };
-          const event = { previous: current.edi ?? null, ...change.edi, action, actor: actor.staffId, timestamp,
+          const event = { previous: current.edi ?? null, ...change.edi, action, actor: actor.staffId, actorRole: ediActorRole, timestamp,
             ...(importing ? { source: { type: "edi_pdf", received: values.received, printed: values.printed } } : {}) };
           if (existingRound) {
             tx.set(round, { ...existingRound, latestCorrection: event });
@@ -365,6 +365,7 @@ export function createNhisStore(db, context) {
         tx.set(ref, next);
         tx.create(ref.collection("history").doc(String(revision)), {
           action, actor: actor.staffId, timestamp, revision,
+          ...(edi ? { actorRole: ediActorRole } : {}),
           ...(importing ? { source: { type: "edi_pdf", received: values.received, printed: values.printed } } : {}),
           before: Object.fromEntries(Object.keys(change).map((key) => [key, current[key] ?? null])), after: change,
         });

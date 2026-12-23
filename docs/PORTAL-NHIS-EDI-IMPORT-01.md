@@ -26,6 +26,10 @@ staff. No real PDF or extracted personal values are stored in this repo.
   Older reports and unconfirmed same-date corrections are refused. Identical
   retries do not write. The batch is per-record and can be retried after
   reviewing the individual failures; unlisted staff are not changed.
+- EDI writes are available to the health teacher and delegated EDI clerks.
+  Read-only preview, deferral processing and Excel export retain their
+  separate restrictions. New EDI events record the server-verified actor
+  role; a dual-role actor is recorded as a health teacher.
 - Reference-date comparison reads existing per-staff EDI rounds. A missing
   round is shown as unconfirmed, never interpreted as completed.
 

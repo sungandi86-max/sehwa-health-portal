@@ -39,9 +39,9 @@ until the certificate contract is separately verified and approved.
    a manual build. Confirm deployed SHA, no unexpected environment changes,
    12 API functions, existing login/menus/TB read-only smoke, and NHIS gates.
 3. Keep survey windows unset initially. Confirm a staff account can read
-   only its own record, a health teacher can see management but cannot write
-   EDI without a separately approved clerk grant, and a nondelegated clerk
-   cannot manage or export. Only after separate approval grant the named
+   only its own record, a health teacher can manage EDI but not record
+   deferrals or export without a separately approved clerk grant, and a
+   nondelegated clerk cannot manage or export. Only after separate approval grant the named
    clerk and open the agreed survey window. Do not create fictitious
    production health, EDI or deferral records. No bulk grant or backfill.
 4. If authentication, isolation or access checks fail, restore the previous

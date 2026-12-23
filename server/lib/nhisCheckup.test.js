@@ -237,7 +237,11 @@ test("approved production contract isolates the ledger and denies EDI preview wr
   assert.equal((await call(staff, { staffId: clerk.staffId })).code, 403);
   assert.equal((await call({ ...staff, staffId: "NOT_IN_ROSTER" })).code, 403);
   assert.equal((await call(staff, { scope: "management" })).code, 403);
-  assert.equal((await change(teacher, "edi", 0, edi, person)).code, 403);
+  const imported = { ...edi, received: "2026-11-25", printed: "2026-11-25", confirmedCorrection: false };
+  assert.equal((await change(staff, "ediImport", 0, imported, person)).code, 403);
+  assert.equal((await change({ ...staff, roles: ["staff", "homeroom"] }, "ediImport", 0, imported, person)).code, 403);
+  assert.equal((await change(teacher, "ediImport", 0, imported, { staffId: clerk.staffId })).code, 200);
+  assert.equal(records.get("nhis_records_production/2026_C1/history/1").actorRole, "health_teacher");
   assert.equal((await change(clerk, "edi", 0, edi, person)).code, 403);
   assert.equal((await change(teacher, "settings", 0, {
     survey: { start: "2026-01-01", end: "2026-03-31" }, yearEnd: { start: "2026-11-01", end: "2026-12-31" },
@@ -252,6 +256,7 @@ test("approved production contract isolates the ledger and denies EDI preview wr
   assert.equal((await call(staff)).data.item.evidenceState, "recheck_required");
   assert.equal((await call(teacher, { scope: "evidence", ...person })).data.evidenceState, "recheck_required");
   assert.equal((await call(clerk, { scope: "deferralExport" }, { range: "all" })).code, 200);
+  assert.equal((await call(teacher, { scope: "deferralExport" }, { range: "all" })).code, 403);
   assert.equal((await change(teacher, "revoke", 1, { confirmed: true }, target)).code, 200);
   assert.equal((await call(clerk, { scope: "management" })).code, 403);
   assert.equal((await call(clerk, { scope: "deferralExport" }, { range: "all" })).code, 403);
@@ -268,17 +273,17 @@ test("deferral workbook auto filter spans all output rows, including header-only
   }
 });
 
-test("PDF import is clerk-only, rejects identifiers and stale writes, and records no duplicate rounds", async () => {
+test("shared PDF import rejects unauthorized roles, identifiers, stale writes and duplicate rounds", async () => {
   const { change, store, records } = fixture();
   const target = { targetUid: clerk.uid, staffId: clerk.staffId };
   const person = { staffId: staff.staffId };
   const values = { asOf: "2026-11-16", received: "2026-11-16", printed: "2026-11-21", state: "examined", confirmedCorrection: false };
-  await assert.rejects(change(teacher, "ediImport", 0, values, person), { status: 403 });
+  await assert.rejects(change(staff, "ediImport", 0, values, person), { status: 403 });
   await assert.rejects(change(clerk, "ediImport", 0, values, person), { status: 403 });
   await change(teacher, "grant", 0, { confirmed: true }, target);
   await assert.rejects(change(clerk, "ediImport", 0, { ...values, nationalId: "000000-0000000" }, person), { status: 400 });
   await assert.rejects(change(clerk, "ediImport", 0, { ...values, received: "2025-11-16" }, person), { status: 400 });
-  await change(clerk, "ediImport", 0, values, person);
+  await change(teacher, "ediImport", 0, values, person);
   const retry = await change(clerk, "ediImport", 1, values, { ...person, requestId: "different-retry-id" });
   assert.equal(retry.duplicate, true);
   await assert.rejects(change(clerk, "ediImport", 1, { ...values, state: "not_examined" }, person), { status: 409 });
@@ -290,6 +295,8 @@ test("PDF import is clerk-only, rejects identifiers and stale writes, and record
   await assert.rejects(change(clerk, "ediImport", 2, { ...values, received: "2026-11-10", asOf: "2026-11-17" }, person), { status: 409 });
   const round = records.get("nhis_records_qa/2026_S1/ediRounds/2026-11-16");
   assert.deepEqual(round.source, { type: "edi_pdf", received: values.received, printed: values.printed });
+  assert.equal(round.actorRole, "health_teacher");
+  assert.equal(round.latestCorrection.actorRole, "edi_clerk");
   assert.equal(round.latestCorrection.actor, clerk.staffId);
   assert.equal(round.latestCorrection.previous.state, "examined");
   assert.equal([...records.keys()].filter((key) => key.includes("/ediRounds/") && !key.includes("/corrections/")).length, 1);

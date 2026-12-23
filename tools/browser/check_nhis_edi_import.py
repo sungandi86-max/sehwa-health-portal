@@ -79,6 +79,18 @@ with sync_playwright() as pw, pw.chromium.launch(channel="chrome", headless=True
         page.get_by_role("button", name="직전 기록과 비교").click()
         expect(page.get_by_text("이번 회차 미확인 41명", exact=False)).to_be_visible()
         assert len(sent) == 40
+        page.goto(f"{base}/fixture/nhis?role=health&phase=autumn")
+        page.get_by_role("button", name="EDI 현황 관리").click()
+        expect(page.get_by_label("EDI PDF 불러오기")).to_be_enabled()
+        page.get_by_label("EDI PDF 불러오기").set_input_files(pdf)
+        page.get_by_label("자료 기준일").fill("2026-12-17")
+        page.get_by_label("PDF 1번 대상 확인", exact=True).select_option("DEMO-021")
+        check.check()
+        page.get_by_role("button", name="1건 일괄 반영").click()
+        expect(page.get_by_text("반영 1건 · 중복 건너뜀 0건 · 실패 0건 · 미실행 0건")).to_be_visible()
+        page.get_by_role("button", name="유예 처리 현황").click()
+        expect(page.get_by_role("button", name="엑셀 다운로드")).to_have_count(0)
+        expect(page.get_by_role("button", name="처리 결과 기록")).to_have_count(0)
         assert not external
         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
         context.close()

@@ -8,6 +8,8 @@ import { PortalBackToHome, PortalPageHeader, PortalPageLayout } from "../compone
 import { filterNhisRoster, nextDeferralState, nhisCalendarYear, nhisEntry, nhisPreviewEnabled, requestNhis, summarizeNhisRoster } from "../lib/nhisCheckups.js";
 
 const ediLabels = { unknown: "미확인", not_examined: "미수검", examined: "수검 완료", not_eligible: "비대상" };
+const ediActorLabels = { health_teacher: "보건교사", edi_clerk: "행정실 EDI 담당자" };
+const canEditEdi = (capabilities) => capabilities.health || capabilities.clerk;
 const eligibilityLabels = { eligible: "대상자", not_eligible: "비대상자", unsure: "잘 모르겠음" };
 const planLabels = { nhis: "공단 일반건강검진", combined: "개인 종합건강검진과 공단검진 병행",
   already_examined: "올해 검진 완료", undecided: "미정" };
@@ -247,8 +249,9 @@ function RowDetail({ item, year, today, capabilities, request, busy, save, queue
     }}>{capabilities.health ? "증빙 상태 및 EDI 이력 확인" : "EDI 이력 확인"}</button>
     {error && <p role="alert">{error}</p>}
     {detail?.rounds?.length > 0 && <ul className="space-y-1 text-sm">{detail.rounds.map((round) =>
-      <li key={round.asOf}>{round.asOf} · {ediLabels[round.state]}{round.latestCorrection && ` → ${ediLabels[round.latestCorrection.state]} (정정)`}</li>)}</ul>}
-    {tab === "edi" && capabilities.clerk && <form onSubmit={(event) => {
+      <li key={round.asOf}>{round.asOf} · {ediLabels[round.state]}{ediActorLabels[round.actorRole] && ` (${ediActorLabels[round.actorRole]})`}
+        {round.latestCorrection && ` → ${ediLabels[round.latestCorrection.state]} (정정${ediActorLabels[round.latestCorrection.actorRole] ? ` · ${ediActorLabels[round.latestCorrection.actorRole]}` : ""})`}</li>)}</ul>}
+    {tab === "edi" && canEditEdi(capabilities) && <form onSubmit={(event) => {
       event.preventDefault(); const f = new FormData(event.currentTarget);
       queueEdi({ ...target, name: item.name, previous: item.edi, action: correction ? "ediCorrect" : "edi",
         values: { asOf: correction ? item.edi.asOf : f.get("asOf"), state: f.get("state") } });
@@ -343,7 +346,7 @@ function Management({ data, capabilities: cap, staffPreview, year, request, busy
     {summary && <RosterStats summary={summary} active={filter} select={(status) => switchTab("all", status)} />}
     <section className={panel}>
       <nav aria-label="공동 관리 업무" className="flex flex-wrap gap-2">
-        {Object.entries({ all: "전체 현황", ...(!cap.health ? { edi: "EDI 현황 관리" } : {}), deferral: cap.health ? "유예 처리 현황" : "유예 신청 관리" }).map(([value, label]) =>
+        {Object.entries({ all: "전체 현황", edi: "EDI 현황 관리", deferral: cap.health ? "유예 처리 현황" : "유예 신청 관리" }).map(([value, label]) =>
           <button key={value} type="button" aria-pressed={tab === value} className={tab === value ? primary : button} disabled={busy}
             onClick={() => switchTab(value)}>{label}</button>)}
       </nav>
@@ -362,7 +365,7 @@ function Management({ data, capabilities: cap, staffPreview, year, request, busy
           placeholder={null} value={filter} onChange={(event) => { setFilter(event.target.value); setLimit(20); }} />
       </div>
       {summary && <p className="text-xs text-[#43556D]">전체 {items.length}명 · 검색 결과 {visible.length}명 · 현재 표시 {shown.length}명</p>}
-      {tab === "edi" && cap.clerk && <NhisEdiImport items={items} year={year} today={data.today} request={request}
+      {tab === "edi" && canEditEdi(cap) && <NhisEdiImport items={items} year={year} today={data.today} request={request}
         busy={busy || loading || Boolean(error)} setBusy={setBusy} refresh={() => load(new AbortController().signal)}
         button={button} field={field} primary={primary} />}
       {(tab === "edi" || tab === "all" && cap.health) && <NhisEdiComparison year={year} latest={summary?.asOf} today={data.today}
@@ -380,7 +383,7 @@ function Management({ data, capabilities: cap, staffPreview, year, request, busy
           </p>
         </>}
       </div>}
-      {tab === "edi" && cap.clerk && queued.length > 0 && <form className="space-y-2" onSubmit={(event) => {
+      {tab === "edi" && canEditEdi(cap) && queued.length > 0 && <form className="space-y-2" onSubmit={(event) => {
         event.preventDefault();
         saveBatch(queued);
       }}><h3 className="text-sm font-semibold">EDI 반영 전 확인 · {queued.length}명</h3>
