@@ -229,6 +229,7 @@ export function createNhisStore(db, context) {
       }));
       return { items: selected.map(({ staffId, name, department, position }, index) => ({
         ...safe(records[index] ?? { staffId, calendarYear: year, revision: 0 }, year), name, department, position,
+        ...(health(actor) && year === 2026 ? { manualFollowup: records[index]?.manualFollowup ?? null } : {}),
         ediUpdatedAt: records[index]?.edi?.updatedAt || ediTimes.get(index) || null,
         handlerName: directory.find((person) => person.staffId === records[index]?.deferral?.handledByStaffId)?.name || null,
       })), window, next: page.length > 100 ? selected.at(-1).staffId : null };
@@ -241,13 +242,15 @@ export function createNhisStore(db, context) {
       const grantAction = ["grant", "revoke"].includes(action);
       const settings = action === "settings";
       const direct = ["registerDeferral", "cancelDirectDeferral"].includes(action);
+      const followup = action === "manualFollowup";
       const self = ["survey", "yearEnd"].includes(action);
-      check(grantAction || settings || self || direct || ["edi", "ediCorrect", "ediImport", "deferral", "evidence"].includes(action));
+      check(grantAction || settings || self || direct || followup || ["edi", "ediCorrect", "ediImport", "deferral", "evidence"].includes(action));
       const fields = { grant: ["confirmed"], revoke: ["confirmed"], settings: ["survey", "yearEnd"],
         survey: ["eligibility", "plan", "month", "plannedDate"], yearEnd: ["choice", "plannedDate"], edi: ["asOf", "state"],
         ediCorrect: ["asOf", "state"], ediImport: ["asOf", "state", "received", "printed", "confirmedCorrection"],
         deferral: ["state", "processedDate"], evidence: ["submissionId"],
-        registerDeferral: ["confirmed", "replaceExisting"], cancelDirectDeferral: ["confirmed"] };
+        registerDeferral: ["confirmed", "replaceExisting"], cancelDirectDeferral: ["confirmed"],
+        manualFollowup: ["confirmed", "kind", "date"] };
       check(Object.keys(values).every((key) => fields[action].includes(key)));
       const year = grantAction ? null : yearOf(input.calendarYear);
       const staffId = self ? actor.staffId : input.staffId;
@@ -259,6 +262,12 @@ export function createNhisStore(db, context) {
       if (direct) {
         if (!canDirectlyRegisterNhisDeferral(year, today(timestamp))) fail(403, "유예 희망 직접 등록·정정은 2026년 운영 기간에만 가능합니다.");
         check(values.confirmed === true && (action !== "registerDeferral" || typeof values.replaceExisting === "boolean"));
+      }
+      if (followup) {
+        if (!health(actor) || !canDirectlyRegisterNhisDeferral(year, today(timestamp))) fail(403, "보건교사만 2026년 운영 기간에 개별 확인 내용을 변경할 수 있습니다.");
+        check(values.confirmed === true && oneOf(values.kind, ["planned", "completed_reported", "cancel"])
+          && (values.date == null || (values.kind !== "cancel" && yearDate(values.date, year)
+            && (values.kind !== "completed_reported" || values.date <= today(timestamp)))));
       }
       if (action === "evidence" && environment === "production") fail(409, "확인서 유형 검증 전에는 기존 확인서를 연결할 수 없습니다.");
       const importing = action === "ediImport";
@@ -278,7 +287,7 @@ export function createNhisStore(db, context) {
       }
       if (grantAction) check(values.confirmed === true && id(input.targetUid) && input.targetUid !== actor.uid && id(staffId));
       if (!grantAction && !settings) check(id(staffId));
-      if (edi || direct || ["grant", "deferral", "evidence"].includes(action)) await validateStaff(staffId);
+      if (edi || direct || followup || ["grant", "deferral", "evidence"].includes(action)) await validateStaff(staffId);
       const ref = grantAction ? grantRef(input.targetUid) : settings ? collection("settings").doc(String(year))
         : collection("records").doc(`${year}_${staffId}`);
       const fingerprint = JSON.stringify([action, staffId ?? null, expectedRevision, Object.keys(values).sort().map((key) => [key, values[key]])]);
@@ -347,6 +356,13 @@ export function createNhisStore(db, context) {
                 source: "self", previousResponse: current.yearEnd ?? null } };
             }
           }
+        } else if (followup) {
+          if (values.kind === "cancel" && !current.manualFollowup) fail(409, "취소할 개별 확인 기록이 없습니다.");
+          change = { manualFollowup: values.kind === "cancel" ? null : {
+            kind: values.kind, plannedDate: values.kind === "planned" ? values.date ?? null : null,
+            examinedDate: values.kind === "completed_reported" ? values.date ?? null : null,
+            source: "staff_reported", recordedByStaffId: actor.staffId, recordedAt: timestamp,
+          } };
         } else if (direct) {
           if (current.deferral) fail(409, "EDI 처리가 시작된 신청은 직접 등록으로 변경하거나 취소할 수 없습니다.");
           if (action === "cancelDirectDeferral") {
@@ -400,7 +416,7 @@ export function createNhisStore(db, context) {
         tx.set(ref, next);
         tx.create(ref.collection("history").doc(String(revision)), {
           action, actor: actor.staffId, timestamp, revision,
-          ...(edi || direct ? { actorRole: ediActorRole } : {}),
+          ...(edi || direct || followup ? { actorRole: ediActorRole } : {}),
           ...(importing ? { source: { type: "edi_pdf", received: values.received, printed: values.printed } } : {}),
           before: Object.fromEntries(Object.keys(change).map((key) => [key, current[key] ?? null])), after: change,
         });

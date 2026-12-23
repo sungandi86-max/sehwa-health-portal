@@ -125,19 +125,17 @@ function SelfStatus({ item, year }) {
   const metrics = {
     "대상 여부": target,
     "공단 수검 여부": <span className={`inline-block rounded px-2 py-0.5 ${statusClasses[tone]}`}>{official}</span>,
-    ...(item?.yearEnd?.choice === "defer_requested" ? { "유예 희망 접수": "제출 완료" } : {}),
     "공단 확인 기준일": item?.edi?.asOf || "미확인",
   };
   const details = [
     response && `제출 내용: ${response}`,
-    !hasNhisEarlySurvey(year) ? `${year}년 연초 조사 미실시` : planLabels[item?.survey?.plan] && `검진 계획: ${planLabels[item.survey.plan]}`,
+    hasNhisEarlySurvey(year) && planLabels[item?.survey?.plan] && `검진 계획: ${planLabels[item.survey.plan]}`,
     plannedTime(item) !== "미등록" && `검진 예정: ${plannedTime(item)}`,
     evidenceLabels[item?.evidenceState] && item.evidenceState !== "unlinked" && `확인서: ${evidenceLabels[item.evidenceState]}`,
-    deferralLabels[item?.deferral?.state] && `유예 신청 처리 결과: ${deferralLabels[item.deferral.state]}${item.deferral.processedDate ? ` (${item.deferral.processedDate})` : ""}`,
   ].filter(Boolean);
   return <section className={panel}>
     <h2 className="font-semibold">나의 공단검진 현황</h2>
-    <dl className="grid grid-cols-2 gap-x-4 gap-y-3 md:grid-cols-4">
+    <dl className="grid grid-cols-2 gap-x-4 gap-y-3 md:grid-cols-3">
       {Object.entries(metrics).map(([label, value]) => <div key={label} className="min-w-0">
         <dt className="text-sm text-[#43556D]">{label}</dt>
         <dd className="mt-1 break-words text-sm font-semibold">{value}</dd>
@@ -153,8 +151,8 @@ function SelfPanel({ data, year, save, busy }) {
   const { item, capabilities, window, today } = data;
   const [plan, setPlan] = useState(item?.survey?.plan || "");
   const [eligibility, setEligibility] = useState(item?.survey?.eligibility || "");
-  const [confirmed, setConfirmed] = useState(false);
   const requested = item?.yearEnd?.choice === "defer_requested";
+  const processingStatus = deferralLabels[item?.deferral?.state];
   const dates = { type: "date", min: today, max: `${year}-12-31` };
   const submit = (event, action, values) => {
     event.preventDefault();
@@ -180,26 +178,29 @@ function SelfPanel({ data, year, save, busy }) {
       </form> : <p className="text-sm text-[#43556D]">{periodReason(window?.survey, today)}</p>}
     </section>;
   const yearEnd = <section className={panel}>
-      <h2 className="font-semibold">건강검진 유예 신청 희망 접수</h2>
+      <h2 className="font-semibold">건강검진 유예 신청</h2>
       <p className="text-xs text-[#43556D]">{window?.yearEnd ? `${window.yearEnd.start} ~ ${window.yearEnd.end}` : "접수 기간 미설정"}</p>
       {requested ? <>
-        <p className="text-sm">유예 희망이 접수되었습니다. 실제 공단 유예 신청이 완료된 것은 아닙니다.</p>
-        {capabilities.cancelYearEnd && <form onSubmit={(event) => submit(event, "yearEnd", () => ({ choice: "cancel_deferral" }))}>
+        <p className="text-sm font-semibold">신청 상태: {processingStatus || "유예 희망 접수 완료"}
+          {item.deferral?.processedDate && ` (${item.deferral.processedDate})`}</p>
+        <p className="text-sm text-[#43556D]">{capabilities.cancelYearEnd ? "접수 기간 안에 취소할 수 있습니다."
+          : item.deferral ? "행정실 처리가 시작되어 취소할 수 없습니다." : "접수 기간이 아니어서 취소할 수 없습니다."}</p>
+        {capabilities.cancelYearEnd && <form className="flex justify-end" onSubmit={(event) => submit(event, "yearEnd", () => ({ choice: "cancel_deferral" }))}>
           <button type="submit" className={button} disabled={busy}>유예 희망 취소</button>
         </form>}
-      </> : capabilities.yearEnd ? <form onSubmit={(event) => submit(event, "yearEnd", () => ({ choice: "defer_requested" }))}>
-        <fieldset disabled={busy} className="grid min-w-0 gap-3">
+      </> : capabilities.yearEnd ? <>
           <p className="text-sm">부득이하게 올해 안에 건강검진을 받기 어려운 경우에만 유예 희망을 제출해 주세요.</p>
-          <label className="flex min-h-11 cursor-pointer items-center gap-2 rounded-lg border border-[#CBDDDC] px-3 py-2 text-sm">
-            <input type="checkbox" checked={confirmed} onChange={(event) => setConfirmed(event.target.checked)} required />유예 신청을 희망합니다.
-          </label>
-          <button className={`${primary} h-11 w-full self-start sm:w-auto sm:justify-self-end`} disabled={!confirmed || busy}>
-            유예 희망 제출
-          </button>
-        </fieldset>
-      </form> : <p className="text-sm text-[#43556D]">{!item?.ediState || item.ediState === "unknown"
+      </> : <p className="text-sm text-[#43556D]">{!item?.ediState || item.ediState === "unknown"
         ? "공단검진 대상 여부가 확인되지 않았습니다. 담당자에게 확인해 주세요."
         : periodReason(window?.yearEnd, today, "공단 미수검으로 확인된 대상자만 유예 희망을 제출할 수 있습니다.")}</p>}
+      <p className="text-sm text-[#43556D]">실제 공단 유예 처리는 행정실에서 진행합니다.</p>
+      {!requested && capabilities.yearEnd && <div className="flex justify-end">
+        <button type="button" className={`${primary} h-11`} disabled={busy} onClick={() => {
+          if (globalThis.confirm("건강검진 유예 신청을 희망하십니까? 실제 공단 유예 처리는 행정실에서 진행합니다.")) {
+            save("yearEnd", { choice: "defer_requested" }, { expectedRevision: item?.revision || 0 });
+          }
+        }}>유예 신청하기</button>
+      </div>}
     </section>;
   return <>
     <SelfStatus item={item} year={year} />
@@ -283,6 +284,46 @@ export function NhisGrantForm({ year, request, busy, save, onDirectory, version 
   </details>;
 }
 
+function followupLabel(record) {
+  if (!record) return "";
+  return record.kind === "planned" ? `검진 예정 전달 · ${record.plannedDate || "예정일 미등록"}`
+    : `검진 완료 전달 · ${record.examinedDate || "검진일 미등록"}`;
+}
+
+function ManualFollowup({ item, directAllowed, today, busy, save }) {
+  const record = item.manualFollowup;
+  const [kind, setKind] = useState(record?.kind || "planned");
+  const target = { staffId: item.staffId, expectedRevision: item.revision };
+  return <section className="space-y-2">
+    {record && <p className="text-sm"><strong>본인 전달 내용:</strong> {followupLabel(record)}</p>}
+    {directAllowed && <form onSubmit={(event) => {
+      event.preventDefault();
+      const date = new FormData(event.currentTarget).get("followupDate") || null;
+      if (kind === "defer_requested") save("registerDeferral", { confirmed: true, replaceExisting: false }, target);
+      else save("manualFollowup", { kind, date, confirmed: true }, target);
+    }}>
+      <fieldset className="grid min-w-0 items-end gap-2 sm:grid-cols-2" disabled={busy}>
+        <legend className="font-semibold">2026년 개별 확인 내용 등록</legend>
+        <Select label="본인 전달 내용" placeholder={null} value={kind} onChange={(event) => setKind(event.target.value)}
+          options={{ planned: "검진 예정", completed_reported: "검진 완료 전달",
+            ...(!item.yearEnd && !item.deferral ? { defer_requested: "유예 신청 희망" } : {}) }} />
+        {kind !== "defer_requested" && <Input key={kind} label={kind === "planned" ? "검진 예정일 (선택)" : "실제 검진일 (선택)"}
+          name="followupDate" type="date" min="2026-01-01" max={kind === "planned" ? "2026-12-31" : today}
+          defaultValue={kind === "planned" ? record?.plannedDate || "" : record?.examinedDate || ""} />}
+        <label className="flex min-h-11 items-center gap-2 text-sm sm:col-span-2">
+          <input type="checkbox" required /> 교직원 본인이 전달한 내용임을 확인했습니다.
+        </label>
+        <button className={primary}>개별 확인 저장</button>
+        {record && <button type="button" className={button} onClick={() => {
+          if (globalThis.confirm("이 개별 확인 내용을 취소합니까?")) {
+            save("manualFollowup", { kind: "cancel", confirmed: true }, target);
+          }
+        }}>개별 확인 취소</button>}
+      </fieldset>
+    </form>}
+  </section>;
+}
+
 function RowDetail({ item, year, today, capabilities, directDeferral, request, busy, save, queueEdi, tab }) {
   const [detail, setDetail] = useState(null);
   const [error, setError] = useState("");
@@ -291,6 +332,8 @@ function RowDetail({ item, year, today, capabilities, directDeferral, request, b
   const target = { staffId: item.staffId, expectedRevision: item.revision };
   return <div className="space-y-3 border-t border-[#DDEAE7] pt-3">
     <Status item={{ ...item, evidenceState: detail?.evidenceState || item.evidenceState }} year={year} />
+    {capabilities.health && tab === "all" && (directDeferral || item.manualFollowup) &&
+      <ManualFollowup item={item} directAllowed={directDeferral} today={today} busy={busy} save={save} />}
     {directDeferral && (tab === "all" || tab === "deferral") && item.yearEnd?.source === "staff_recorded" && !item.deferral &&
       <button type="button" className={button} disabled={busy} onClick={() => {
         if (globalThis.confirm(`${item.name}님의 직접 등록을 취소합니까? 기존 본인 응답이 있으면 복원됩니다.`)) {
@@ -512,7 +555,7 @@ function Management({ data, capabilities: cap, staffPreview, year, request, busy
           </div>
           {Object.entries({ 부서: item.department, 대상: item.ediState === "not_eligible" ? "비대상자" : ["examined", "not_examined"].includes(item.ediState) ? "대상자" : eligibilityLabels[item.eligibilityState] || "미확인",
             계획: !hasNhisEarlySurvey(year) ? "미실시" : item.eligibilityState === "not_eligible" ? "비대상" : planLabels[item.planState] || "미응답", 수검: ediLabels[item.ediState],
-            예정: plannedTime(item), 유예: deferralLabels[item.deferral?.state] || (item.yearEnd?.source === "staff_recorded" ? "신청 희망 (담당자 등록)" : item.yearEnd?.choice === "defer_requested" ? "신청 희망" : "") }).map(([label, value]) =>
+            예정: (cap.health && followupLabel(item.manualFollowup)) || plannedTime(item), 유예: deferralLabels[item.deferral?.state] || (item.yearEnd?.source === "staff_recorded" ? "신청 희망 (담당자 등록)" : item.yearEnd?.choice === "defer_requested" ? "신청 희망" : "") }).map(([label, value]) =>
             <RosterValue key={label} label={label} item={item} value={value} />)}
           <div role="cell"><button type="button" className={button} aria-expanded={opened === item.staffId}
             onClick={() => setOpened(opened === item.staffId ? "" : item.staffId)}>{opened === item.staffId ? "닫기" : "상세 보기"}</button></div>
@@ -620,9 +663,11 @@ export function NhisWorkspace({ initialYear = nhisCalendarYear(), entry, display
     return <AdminWorkspaceLayout label="관리자" title="공단 건강검진 관리" displayName={displayName}>{content}</AdminWorkspaceLayout>;
   }
   return <PortalPageLayout>
-    <PortalBackToHome />
-    <PortalPageHeader label="검진·검사 안내" title="교직원 공단 건강검진" />
-    {content}
+    <div className={mode === "self" ? "mx-auto w-full max-w-3xl space-y-3" : "contents"}>
+      <PortalBackToHome />
+      <PortalPageHeader label="검진·검사 안내" title="교직원 공단 건강검진" />
+      {content}
+    </div>
   </PortalPageLayout>;
 }
 

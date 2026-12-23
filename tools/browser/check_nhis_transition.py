@@ -15,7 +15,7 @@ with sync_playwright() as pw, pw.chromium.launch(channel="chrome", headless=True
         page.route("**/*", lambda route: route.continue_() if route.request.url.startswith(base + "/") else route.abort())
         page.on("dialog", lambda dialog: dialog.accept())
         page.goto(f"{base}/fixture/nhis?role=staff&phase=autumn")
-        expect(page.get_by_text("2026년 연초 조사 미실시")).to_be_visible()
+        expect(page.get_by_text("2026년 연초 조사 미실시")).to_have_count(0)
         expect(page.get_by_role("button", name="계획 저장")).to_have_count(0)
         page.goto(f"{base}/firebase-checkups/nhis?view=admin&role=health&phase=autumn")
         expect(page.get_by_role("button", name="미응답", exact=False)).to_have_count(0)

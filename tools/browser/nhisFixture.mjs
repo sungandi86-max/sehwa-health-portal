@@ -120,7 +120,10 @@ export async function nhisFixtureMiddleware(req, res, next) {
     if (scope === "management") {
       const after = query.get("after") || "";
       const remaining = roster.filter((row) => row.staffId > after);
-      const items = remaining.slice(0, 25).map(projected);
+      const items = remaining.slice(0, 25).map((row) => {
+        const { manualFollowup, ...item } = projected(row);
+        return health && year === 2026 ? { ...item, manualFollowup } : item;
+      });
       return send(200, { items, next: remaining.length > items.length ? items.at(-1).staffId : null });
     }
     const row = rowOf(query.get("staffId"));
@@ -151,6 +154,7 @@ export async function nhisFixtureMiddleware(req, res, next) {
     }
     const { action, values, expectedRevision, staffId, targetUid, requestId } = JSON.parse(body);
     const direct = ["registerDeferral", "cancelDirectDeferral"].includes(action);
+    if (action === "manualFollowup" && (!health || !directDeferral || values.confirmed !== true)) return denied();
     if ((["settings", "grant", "revoke", "evidence"].includes(action) && !health)
       || (["edi", "ediCorrect", "ediImport"].includes(action) && !management) || (action === "deferral" && !clerk)
       || (direct && (!directDeferral || values.confirmed !== true))) return denied();
@@ -181,6 +185,10 @@ export async function nhisFixtureMiddleware(req, res, next) {
         } else if (values.choice === "defer_requested" && row.ediState === "not_examined" && row.yearEnd?.choice !== "defer_requested") {
           row.yearEnd = { ...values, requestedDate: today, previousResponse: row.yearEnd };
         } else return conflict();
+      } else if (action === "manualFollowup") {
+        row.manualFollowup = values.kind === "cancel" ? null : { kind: values.kind,
+          plannedDate: values.kind === "planned" ? values.date : null,
+          examinedDate: values.kind === "completed_reported" ? values.date : null };
       } else if (direct) {
         if (row.deferral) return conflict();
         if (action === "cancelDirectDeferral") {

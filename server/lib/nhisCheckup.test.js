@@ -173,6 +173,40 @@ test("management joins the active roster without writing missing records or merg
   assert.equal(records.has("nhis_records_qa/2026_S1"), false);
 });
 
+test("2026 manual follow-up is health-only, auditable and independent from official EDI and self responses", async () => {
+  const { change, store, records } = fixture();
+  const path = "nhis_records_qa/2026_S1";
+  const edi = { state: "not_examined", asOf: "2026-11-20" };
+  const yearEnd = { choice: "defer_requested", source: "self" };
+  const deferral = { state: "edi_processed" };
+  const target = { staffId: staff.staffId };
+  const planned = { kind: "planned", date: "2026-12-10", confirmed: true };
+  records.set(path, { calendarYear: 2026, staffId: staff.staffId, revision: 1, edi, yearEnd, deferral });
+  for (const actor of [staff, clerk]) {
+    await assert.rejects(change(actor, "manualFollowup", 1, planned, target), { status: 403 });
+  }
+  await assert.rejects(change(teacher, "manualFollowup", 1, planned, { ...target, calendarYear: 2027 }), { status: 403 });
+  await assert.rejects(change(teacher, "manualFollowup", 1, planned, target, "2026-12-31T15:00:00Z"), { status: 403 });
+  await assert.rejects(change(teacher, "manualFollowup", 1, { ...planned, date: "2027-01-01" }, target), { status: 400 });
+  await change(teacher, "manualFollowup", 1, planned, target);
+  assert.equal(records.get(path).manualFollowup.plannedDate, planned.date);
+  await assert.rejects(change(teacher, "manualFollowup", 2, { ...planned, kind: "completed_reported" }, target), { status: 400 });
+  await change(teacher, "manualFollowup", 2, { kind: "completed_reported", date: "2026-11-24", confirmed: true }, target);
+  assert.equal(records.get(path).manualFollowup.examinedDate, "2026-11-24");
+  assert.equal(records.get(path).manualFollowup.plannedDate, null);
+  const directory = async () => [{ staffId: staff.staffId, employmentStatus: "재직" }];
+  const view = await store.get(teacher, { calendarYear: 2026, scope: "management" }, directory, "2027-01-02T00:00:00Z");
+  assert.equal(view.items[0].manualFollowup.source, "staff_reported");
+  assert.equal((await store.get(staff, { calendarYear: 2026 })).item.manualFollowup, undefined);
+  await change(teacher, "manualFollowup", 3, { kind: "completed_reported", confirmed: true }, target);
+  assert.equal(records.get(path).manualFollowup.examinedDate, null);
+  await change(teacher, "manualFollowup", 4, { kind: "cancel", confirmed: true }, target);
+  const saved = records.get(path);
+  assert.deepEqual([saved.edi, saved.yearEnd, saved.deferral, saved.manualFollowup], [edi, yearEnd, deferral, null]);
+  assert.equal(records.get(path + "/history/5").before.manualFollowup.kind, "completed_reported");
+  assert.equal(records.get(path + "/history/5").actorRole, "health_teacher");
+});
+
 test("year-end self service only accepts deferral requests and protects history and EDI processing", async () => {
   const { change, store, records } = fixture();
   const path = "nhis_records_qa/2026_S1";
