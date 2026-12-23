@@ -1,12 +1,14 @@
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { createServer } from "node:net";
-import { access, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { access, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { setTimeout as delay } from "node:timers/promises";
 import { PROJECT_ID, EMULATOR_VERSION, EMULATOR_SHA256, requireLocalTarget } from "./safety.mjs";
+import { createInterface } from "node:readline";
+import { suites, verifySuiteSummary } from "./suites.mjs";
 
 // This runner NEVER downloads, authenticates or deploys. Install the official
 // artifact separately; only a verified binary can start a loopback-only run.
@@ -27,6 +29,11 @@ const interrupt = () => { interrupted = true; tests?.kill("SIGTERM"); emulator?.
 process.once("SIGINT", interrupt);
 process.once("SIGTERM", interrupt);
 try {
+  const args = process.argv.slice(2);
+  const mode = args.length ? args[0].replace(/^--suite=/, "") : "isolated";
+  if (args.length > 1 || (args.length && !args[0].startsWith("--suite=")) || !Object.hasOwn(suites, mode)) {
+    throw new Error("UNKNOWN_RULES_SUITE");
+  }
   if (!jar) throw new Error("EMULATOR_JAR_REQUIRED (set FIRESTORE_EMULATOR_JAR to the official verified artifact)");
   const jarPath = resolve(jar);
   await access(jarPath);
@@ -68,16 +75,50 @@ try {
   }
   if (!ready) throw new Error("EMULATOR_START_TIMEOUT");
   console.log(`Firestore Emulator ${EMULATOR_VERSION}: loopback ready; project=${PROJECT_ID}`);
-  tests = spawn(process.execPath, ["--test", "--test-concurrency=1", resolve(root, "tools/firestore-rules/matrix.mjs")], {
-    cwd: directory, env, stdio: "inherit" });
-  const testTimer = setTimeout(() => tests.kill("SIGTERM"), 180000);
-  testTimer.unref();
-  const code = await new Promise((done, reject) => { tests.once("error", reject); tests.once("exit", (code) => done(code)); });
-  clearTimeout(testTimer);
+  const runs = [];
+  const scenarioEvidence = [];
+  for (const { name, selector, expected } of suites[mode]) {
+    if (interrupted || emulator.exitCode !== null || emulator.signalCode !== null) break;
+    const cwd = resolve(directory, name);
+    await mkdir(cwd);
+    const testArgs = ["--test", "--test-concurrency=1", "--test-reporter=tap",
+      ...(selector ? [selector] : []), resolve(root, "tools/firestore-rules/matrix.mjs")];
+    tests = spawn(process.execPath, testArgs, { cwd, env, stdio: ["ignore", "pipe", "inherit"] });
+    console.log(`Rules group ${name}: Node PID ${tests.pid}, expected ${expected}`);
+    const summary = {};
+    const lines = createInterface({ input: tests.stdout, crlfDelay: Infinity });
+    lines.on("line", (line) => {
+      console.log(line);
+      const match = /^# (tests|pass|fail|cancelled|skipped|todo) (\d+)$/.exec(line);
+      if (match) summary[match[1]] = Number(match[2]);
+    });
+    const drained = new Promise((done) => lines.once("close", done));
+    let timedOut = false;
+    const testTimer = setTimeout(() => { timedOut = true; void stop(tests); }, 180000);
+    testTimer.unref();
+    let code;
+    try {
+      code = await new Promise((done, reject) => { tests.once("error", reject); tests.once("close", done); });
+      await drained;
+    } finally { clearTimeout(testTimer); }
+    let evidencePresent = false;
+    try {
+      const evidence = JSON.parse(await readFile(resolve(cwd, "rules-matrix-results.json"), "utf8"));
+      if (Array.isArray(evidence)) { scenarioEvidence.push(...evidence); evidencePresent = true; }
+    } catch { /* Missing or malformed evidence must fail the group. */ }
+    const ok = !timedOut && evidencePresent && verifySuiteSummary(summary, expected, code);
+    runs.push({ name, expected, ...summary, exitCode: code, timedOut, evidencePresent, ok });
+    console.log(`Rules group ${name}: ${ok ? "PASS" : "FAIL"} (${summary.pass ?? 0}/${expected})`);
+  }
   const reportPath = resolve(tmpdir(), "sehwa-firestore-rules-results.json");
-  await writeFile(reportPath, await readFile(resolve(directory, "rules-matrix-results.json")));
+  await writeFile(reportPath, JSON.stringify(scenarioEvidence, null, 2));
+  const suitePath = resolve(tmpdir(), "sehwa-firestore-rules-suite-results.json");
+  await writeFile(suitePath, JSON.stringify({ mode, runs }, null, 2));
   console.log(`Matrix evidence: ${reportPath}`);
-  if (code !== 0 || interrupted) throw new Error("RULES_MATRIX_FAILED");
+  const total = runs.reduce((count, run) => count + run.pass, 0);
+  const expected = suites[mode].reduce((count, group) => count + group.expected, 0);
+  console.log(`Rules suite ${mode}: ${total}/${expected}; evidence: ${suitePath}`);
+  if (runs.length !== suites[mode].length || runs.some((run) => !run.ok) || interrupted) throw new Error("RULES_MATRIX_FAILED");
 } catch (error) {
   console.error(`BLOCKED/FAILED: ${error.code === "ENOENT" ? "EMULATOR_JAR_OR_JAVA_MISSING" : error.message}`);
   process.exitCode = 1;

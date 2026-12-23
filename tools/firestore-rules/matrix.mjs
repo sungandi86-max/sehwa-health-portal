@@ -84,9 +84,13 @@ test("NHIS Emulator: direct denial, roster, delegated transaction, correction an
     await change(teacher, input("revoke", 1, { confirmed: true }, target));
     await assert.rejects(store.get(clerk, { scope: "management", calendarYear: 2026 }), { status: 403 });
     await assert.rejects(change(clerk, correction), { status: 403 });
+    evidence.push({ scenario: "nhis-real-local-admin-transaction", project: PROJECT_ID, liveResources: 0 });
   } finally {
-    await environment.clearFirestore();
-    await deleteApp(app);
+    try {
+      await db.terminate();
+    } finally {
+      try { await environment.clearFirestore(); } finally { await deleteApp(app); }
+    }
   }
 });
 before(async () => {

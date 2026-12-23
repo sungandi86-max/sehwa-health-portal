@@ -73,3 +73,40 @@ scope rather than deriving verification from the list row. Display a
 correction as `latestCorrection` over its original round and submit the
 current roster revision. On 409 reload the row rather than force retrying
 a conflicting operation. The response never includes attachment references.
+
+## 02D test execution contract
+
+- `npm run test:rules`: fresh loopback Emulator, NHIS integration in one
+  Node process (1 test), then legacy matrix in another (223 tests).
+  The legacy process excludes only the NHIS case already executed in the first
+  process; the existing CPR concurrent-recovery assertions run unchanged.
+  A nonzero exit, timeout, missing evidence, missing tests, skips, cancellation
+  or any failure prevents the aggregate gate from passing. Both groups run
+  once; failure is not retried or converted into success.
+- `npm run test:rules -- --suite=coexist`: one Node process runs the entire
+  NHIS integration case followed by the entire legacy CPR concurrency case,
+  including the synthetic rollback and simultaneous retries.
+- `npm run test:rules -- --suite=matrix`: diagnostic single-process execution
+  of all 224; this is not an alias for the isolated gate.
+
+Each invocation validates the pinned JAR, binds an ephemeral loopback port,
+uses the fixed demo project and strips credential variables. Groups run
+serially with separate process and working directory. The NHIS Admin Firestore
+client is terminated before cleanup; the global test hook clears the demo
+Firestore, awaits Rules SDK cleanup and records evidence before the next
+process starts. CPR uses its own named Admin app and existing termination.
+The runner stops the Emulator and removes its temporary working directory.
+The suite result JSON records test counts and exit status per process, separate
+from the accumulated scenario evidence.
+
+02C reproduced `INVALID_ARGUMENT: Transaction is invalid or closed.` with
+CPR executing before NHIS. Process isolation is a distinct verification
+contract, not a fix for that intermittent monolithic-matrix failure. Neither
+CPR nor NHIS runtime code is changed by this contract.
+
+02D verification on Node 22.23.3, Java 21.0.13.1 and Firestore Emulator
+1.19.8: isolated mode passed 224/224 on three consecutive new Emulator
+instances, each with 1/1 NHIS and 223/223 legacy. The ordered legacy names
+matched the original baseline for all three runs. Coexistence passed 2/2.
+These results do not establish stability of the unfiltered single-process
+matrix. NHIS-03 implementation and all live changes still require approval.
