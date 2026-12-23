@@ -2,6 +2,8 @@ import { useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import FirebaseStaffSubmissionAccessGate from "../components/FirebaseStaffSubmissionAccessGate.jsx";
 import HealthScreeningTypePanel from "../components/HealthScreeningTypePanel.jsx";
+import { PortalAction } from "../components/PortalSubpageLayout.jsx";
+import { NHIS_PATH, nhisPreviewEnabled } from "../lib/nhisCheckups.js";
 import { isHealthScreeningTypeEnabledHost } from "../lib/healthScreeningTypes.js";
 import { FirebaseContentState, FirebaseV2PageShell } from "../components/FirebaseV2PageShell.jsx";
 import {
@@ -187,6 +189,7 @@ function MySubmissionStatusContent({ assignment, displayName }) {
         displayName={displayName}
       >
         <NoticePanel title="현재 표시할 항목이 없습니다." description="현재 직책 기준으로 표시할 제출·이수 관리 항목이 없습니다." />
+        {nhisPreviewEnabled() && <div className="max-w-xs"><PortalAction href={NHIS_PATH} variant="secondary">공단 건강검진 열기</PortalAction></div>}
         {isHealthScreeningTypeEnabledHost(globalThis.location?.hostname) && <HealthScreeningTypePanel completionLabel="확인 필요" />}
       </FirebaseV2PageShell>
     );
@@ -201,6 +204,7 @@ function MySubmissionStatusContent({ assignment, displayName }) {
       displayName={displayName}
     >
       <SummaryRow overview={overview} />
+      {nhisPreviewEnabled() && <div className="max-w-xs"><PortalAction href={NHIS_PATH} variant="secondary">공단 건강검진 열기</PortalAction></div>}
       {isHealthScreeningTypeEnabledHost(globalThis.location?.hostname) && <HealthScreeningTypePanel completionLabel={overview?.items.find((item) => item.taskId === TB_SCREENING_TASK_ID)?.status === "completed" ? "완료" : ["incomplete", "pending"].includes(overview?.items.find((item) => item.taskId === TB_SCREENING_TASK_ID)?.status) ? "미완료" : "확인 필요"} />}
 
       {state.status === "success" && (

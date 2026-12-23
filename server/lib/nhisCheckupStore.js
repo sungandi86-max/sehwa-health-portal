@@ -54,7 +54,7 @@ export function createNhisStore(db, context) {
   }
 
   return {
-    async get(actor, input, readActiveStaff) {
+    async get(actor, input, readActiveStaff, timestamp = new Date().toISOString()) {
       const year = yearOf(input.calendarYear);
       const window = read(await collection("settings").doc(String(year)).get());
       if (input.scope === undefined || input.scope === "self") {
@@ -62,7 +62,25 @@ export function createNhisStore(db, context) {
         const record = read(await recordRef(year, actor.staffId).get());
         const item = safe(record);
         if (item) item.evidenceState = await evidenceState((ref) => ref.get(), year, actor.staffId, record.evidence);
-        return { item, window };
+        const clerk = enabledGrant(read(await grantRef(actor.uid).get()), actor);
+        return { item, window, today: today(timestamp), capabilities: {
+          survey: windowOpen(window?.survey, timestamp) === true,
+          yearEnd: windowOpen(window?.yearEnd, timestamp) === true && item?.ediState === "not_examined" && !item.deferral,
+          management: health(actor) || clerk, health: health(actor), clerk,
+        } };
+      }
+      if (input.scope === "grant") {
+        if (!health(actor)) fail(403, "보건교사 권한이 필요합니다.");
+        check(id(input.targetUid) && id(input.staffId));
+        const grant = read(await grantRef(input.targetUid).get());
+        const target = read(await db.collection("user_assignments").doc(getAssignmentId(input.targetUid)).get());
+        if (grant?.staffId !== input.staffId && (target?.staffId !== input.staffId || target.uid !== input.targetUid)) {
+          fail(404, "UID와 교직원 ID가 일치하는 연결을 찾지 못했습니다.");
+        }
+        return { grant: { revision: grant?.revision ?? 0, active: grant?.active === true && grant.staffId === input.staffId,
+          canGrant: target?.active === true && target.uid === input.targetUid && target.staffId === input.staffId
+            && target.schoolYear === CURRENT_SCHOOL_YEAR && target.semester === CURRENT_SEMESTER
+            && target.roles?.includes("staff") === true } };
       }
       check(["management", "rounds", "evidence"].includes(input.scope) && (input.after === undefined || id(input.after)));
       if (!manager(actor, read(await grantRef(actor.uid).get()))) fail(403, "공단검진 관리 권한이 필요합니다.");
@@ -102,7 +120,7 @@ export function createNhisStore(db, context) {
       const self = ["survey", "yearEnd"].includes(action);
       check(grantAction || settings || self || ["edi", "ediCorrect", "deferral", "evidence"].includes(action));
       const fields = { grant: ["confirmed"], revoke: ["confirmed"], settings: ["survey", "yearEnd"],
-        survey: ["eligibility", "plan", "month"], yearEnd: ["choice", "plannedDate"], edi: ["asOf", "state"],
+        survey: ["eligibility", "plan", "month", "plannedDate"], yearEnd: ["choice", "plannedDate"], edi: ["asOf", "state"],
         ediCorrect: ["asOf", "state"], deferral: ["state", "processedDate"], evidence: ["submissionId"] };
       check(Object.keys(values).every((key) => fields[action].includes(key)));
       if (settings) for (const period of [values.survey, values.yearEnd]) {
@@ -157,8 +175,12 @@ export function createNhisStore(db, context) {
           if (action === "survey") {
             check(oneOf(values.eligibility, ["eligible", "not_eligible", "unsure"])
               && oneOf(values.plan, ["nhis", "combined", "already_examined", "undecided"])
-              && (values.month == null || Number.isInteger(values.month) && values.month >= 1 && values.month <= 12));
-            change = { survey: { eligibility: values.eligibility, plan: values.plan, month: values.month ?? null } };
+              && (values.month == null || Number.isInteger(values.month) && values.month >= 1 && values.month <= 12)
+              && (values.plannedDate == null || (["nhis", "combined"].includes(values.plan)
+                && yearDate(values.plannedDate, year) && values.plannedDate >= today(timestamp)
+                && (values.month == null || Number(values.plannedDate.slice(5, 7)) === values.month))));
+            change = { survey: { eligibility: values.eligibility, plan: values.plan, month: values.month ?? null,
+              plannedDate: values.plannedDate ?? null } };
           } else {
             check(oneOf(values.choice, ["already_examined", "planned", "defer_requested", "contact_requested"])
               && (values.choice === "planned" ? yearDate(values.plannedDate, year) && values.plannedDate >= today(timestamp) : values.plannedDate == null));

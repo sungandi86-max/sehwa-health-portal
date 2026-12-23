@@ -13,6 +13,7 @@ import {
 } from "../components/PortalSubpageLayout.jsx";
 import { getActiveCheckups } from "../lib/checkups.js";
 import { formatContentEndDate } from "../lib/contentVisibility.js";
+import { NHIS_PATH, nhisPreviewEnabled } from "../lib/nhisCheckups.js";
 
 function isExternalUrl(value) {
   return /^https?:\/\//i.test(String(value || "").trim());
@@ -73,6 +74,9 @@ export default function FirebaseCheckupsPage() {
             )}
           />
           <section className="grid gap-3 md:grid-cols-2">
+            {nhisPreviewEnabled() && <PortalTaskCard title="교직원 공단 건강검진"
+              description="검진 계획·수검 확인·연말 유예 희망"
+              action={<PortalAction href={NHIS_PATH}>공단 건강검진 열기</PortalAction>} />}
             <PortalTaskCard
               badges={<PortalBadge tone="status">조회 전용</PortalBadge>}
               title="별도검사 일정·진행 현황"

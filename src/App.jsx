@@ -27,6 +27,7 @@ const FirebaseAdminInfectionsPage = lazy(() => import("./pages/FirebaseAdminInfe
 const FirebaseAdminSubmissionsPage = lazy(() => import("./pages/FirebaseAdminSubmissionsPage.jsx"));
 const FirebaseCheckupsPage = lazy(() => import("./pages/FirebaseCheckupsPage.jsx"));
 const FirebaseHealthCheckLivePage = lazy(() => import("./pages/FirebaseHealthCheckLivePage.jsx"));
+const FirebaseNhisCheckupsPage = lazy(() => import("./pages/FirebaseNhisCheckupsPage.jsx"));
 const FirebaseCprSubmitPage = lazy(() => import("./pages/FirebaseCprSubmitPage.jsx"));
 const FirebaseDashboardPage = lazy(() => import("./pages/FirebaseDashboardPage.jsx"));
 const FirebaseEducationPage = lazy(() => import("./pages/FirebaseEducationPage.jsx"));
@@ -219,6 +220,7 @@ export default function App() {
                 <Route path="/firebase-dashboard" element={<FirebaseDashboardPage />} />
                 <Route path="/firebase-checkups" element={<FirebaseCheckupsPage />} />
                 <Route path="/firebase-checkups/live" element={<FirebaseHealthCheckLivePage />} />
+                <Route path="/firebase-checkups/nhis" element={<FirebaseNhisCheckupsPage />} />
                 <Route path="/firebase-education" element={<FirebaseEducationPage />} />
                 <Route path="/firebase-faq" element={<FirebaseFaqPage />} />
                 <Route path="/firebase-submissions" element={<FirebaseSubmissionsPage />} />

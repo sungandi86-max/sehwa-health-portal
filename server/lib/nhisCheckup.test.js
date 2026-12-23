@@ -72,16 +72,23 @@ test("calendar windows, self-report, official status and deferral remain indepen
   await change(teacher, "settings", 0, { survey: { start: "2026-01-01", end: "2026-02-28" },
     yearEnd: { start: "2026-11-01", end: "2026-12-31" } });
   await assert.rejects(change(staff, "survey", 0, survey, { staffId: "C1" }), { status: 403 });
-  await change(staff, "survey", 0, survey, {}, "2026-01-15T00:00:00Z");
+  const early = "2026-01-15T00:00:00Z";
+  await assert.rejects(change(staff, "survey", 0, { ...survey, plan: "nhis", month: 2, plannedDate: "2026-03-15" }, {}, early), { status: 400 });
+  await change(staff, "survey", 0, { ...survey, plan: "nhis", month: 3, plannedDate: "2026-03-15" }, {}, early);
   assert.equal((await store.get(staff, { calendarYear: 2026 })).item.edi, null);
   await change(teacher, "edi", 1, { asOf: "2026-11-20", state: "not_examined" }, { staffId: staff.staffId });
   await change(staff, "yearEnd", 2, { choice: "defer_requested" });
   await assert.rejects(change(teacher, "deferral", 3, { state: "processing" }, { staffId: staff.staffId }), { status: 403 });
   await change(teacher, "grant", 0, { confirmed: true }, { targetUid: clerk.uid, staffId: clerk.staffId });
+  const grant = await store.get(teacher, { calendarYear: 2026, scope: "grant", targetUid: clerk.uid, staffId: clerk.staffId });
+  assert.deepEqual(grant.grant, { active: true, canGrant: true, revision: 1 });
+  assert.equal((await store.get(clerk, { calendarYear: 2026 }, undefined, time)).capabilities.clerk, true);
+  await assert.rejects(store.get(clerk, { calendarYear: 2026, scope: "grant", targetUid: clerk.uid, staffId: clerk.staffId }), { status: 403 });
   await change(clerk, "deferral", 3, { state: "processing" }, { staffId: staff.staffId });
   await change(clerk, "deferral", 4, { state: "edi_processed", processedDate: "2026-11-25" }, { staffId: staff.staffId });
   const { item } = await store.get(staff, { calendarYear: 2026 });
   assert.equal(item.edi.state, "not_examined");
+  assert.equal(item.survey.plannedDate, "2026-03-15");
   assert.equal(item.yearEnd.choice, "defer_requested");
   assert.equal(item.deferral.state, "edi_processed");
   assert.equal((await store.get(staff, { calendarYear: 2027 })).item, null);
