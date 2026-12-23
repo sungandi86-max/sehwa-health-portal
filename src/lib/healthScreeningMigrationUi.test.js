@@ -1,7 +1,24 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { personalTbEvidenceRequired, SCREENING_TYPE_OPTIONS, screeningSourceLabel, screeningConfirmationLabel, screeningSelfConfirmationDateLabel, screeningTypeLabel } from "./healthScreeningTypes.js";
+import { personalTbEvidenceRequired, SCREENING_TYPE_OPTIONS, TB_ROUTE_OPTIONS, countTbRouteGroups, retainTbRouteDetail, screeningSourceLabel, screeningConfirmationLabel, screeningSelfConfirmationDateLabel, screeningTypeLabel, tbRouteGroup } from "./healthScreeningTypes.js";
+import { hasEvidenceRouteMismatch, joinTbScreeningWorkflow } from "./tbScreeningWorkflowModel.js";
+
+test("route groups preserve legacy detail, distinguish unanswered, and never confer completion", () => {
+  const details = ["nhis", "employment", "individual", "group", "none", "other", null];
+  assert.deepEqual(TB_ROUTE_OPTIONS.map(({ value }) => value), ["group", "personal_evidence", "individual_review"]);
+  assert.deepEqual(details.map(tbRouteGroup), ["personal_evidence", "personal_evidence", "personal_evidence", "group", "individual_review", "individual_review", "unanswered"]);
+  assert.deepEqual(countTbRouteGroups(details.map((screeningType) => ({ screeningType }))),
+    { group: 1, personal_evidence: 3, individual_review: 2, unanswered: 1 });
+  assert.equal(retainTbRouteDetail("employment", "personal_evidence"), "employment");
+  assert.equal(retainTbRouteDetail("group", "personal_evidence"), "personal_evidence");
+  for (const screeningType of ["personal_evidence", "individual_review"]) {
+    assert.equal(joinTbScreeningWorkflow({ staffId: "S1", schoolYear: 2026,
+      route: { staffId: "S1", schoolYear: 2026, screeningType } }).completed, false);
+  }
+  for (const type of ["individual", "nhis", "employment"]) assert.equal(hasEvidenceRouteMismatch("personal_evidence", type), false);
+  assert.equal(hasEvidenceRouteMismatch("employment", "nhis"), true);
+});
 
 test("migrated routes have a distinct user-safe source label", () => {
   assert.equal(screeningSourceLabel({ source: "legacy_firestore_backfill" }), "기존 자료 이관");

@@ -4,6 +4,7 @@ import { NhisWorkspace } from "../../src/pages/FirebaseNhisCheckupsPage.jsx";
 import { CheckupGuidance, NhisCheckupsEntry, StudentCheckupGroup } from "../../src/pages/FirebaseCheckupsPage.jsx";
 import Home from "../../src/pages/HomePage.jsx";
 import HealthPanel from "../../src/components/HealthScreeningTypeAdminPanel.jsx";
+import HealthScreeningTypePanel from "../../src/components/HealthScreeningTypePanel.jsx";
 import MyStatus, { NhisStatusCard } from "../../src/pages/MySubmissionStatusPage.jsx";
 import TrainingAdmin from '../../src/pages/FirebaseTrainingAdminPage.jsx';
 import Submissions from '../../src/pages/FirebaseAdminSubmissionsPage.jsx';
@@ -31,6 +32,18 @@ const bundleEvents=[
 const bundleGroup={groupId:'GROUP-ABC',name:'부서 공동 필수교육',managerStaffId:'OWNER-A',managerName:'담당 A',revision:3,ready:true,lockedAt:null,canEdit:true,canManageQr:true,eventIds:bundleEvents.map(item=>item.eventId),events:bundleEvents.map(item=>({...item,approved:true,canApprove:false}))};
 const bundleCheck=async()=>({ok:true,group:{groupId:bundleGroup.groupId,name:bundleGroup.name,revision:3},items:bundleEvents.map(item=>({eventId:item.eventId,title:item.title,eligible:true,reason:''})),canSubmit:true});
 const bundleSubmit=async()=>({ok:true,eventIds:bundleEvents.map(item=>item.eventId),signedAt:'2026-10-21T07:00:00.000Z',cprProjectionSynced:true});
+let tbRouteFixture = { screeningType: "employment", revision: 1, source: "self" };
+const loadFixtureTbSelf = async () => ({ item: tbRouteFixture });
+const saveFixtureTbSelf = async ({ screeningType, expectedRevision }) => {
+ if (expectedRevision !== tbRouteFixture.revision) throw new Error("Revision changed");
+ tbRouteFixture = { screeningType, revision: expectedRevision + 1, source: "self", selfChoice: { screeningType } };
+ return { item: tbRouteFixture };
+};
+const loadFixtureTbAdmin = async () => ({
+ items: ["nhis", "employment", "individual", "group", "none", "other", null].map((screeningType, index) => ({
+  staffId: `S${index}`, name: `합성 대상 ${index + 1}`, screeningType, revision: 1, source: "self",
+ })),
+});
 const nhisFixtureRequest=async(query,body,signal)=>{
  const page=new URLSearchParams(location.search);
  const demo=localStorage.getItem('nhisFixtureSession')||crypto.randomUUID();
@@ -83,6 +96,10 @@ createRoot(document.getElementById('root')).render(<BrowserRouter><Header/><Rout
  <Route path="/" element={<Home config={{appName:"합성 온라인 보건실",subtitle:"합성 테스트"}}/>}/>
  <Route path="/my-submission-status" element={<MyStatus/>}/>
  <Route path="/fixture/nhis" element={<NhisFixture/>}/>
+ <Route path="/fixture/tb-three-routes" element={<main className="mx-auto max-w-5xl space-y-3 p-3">
+  <HealthScreeningTypePanel load={loadFixtureTbSelf} save={saveFixtureTbSelf}/>
+  <HealthPanel load={loadFixtureTbAdmin}/>
+ </main>}/>
  <Route path="/firebase-checkups/nhis" element={<NhisFixture/>}/>
  <Route path="/fixture/tb-panel" element={<AdminGate>{()=> <HealthPanel initialSchoolYear={2026} reviewContext={{staffId:"S0",submissionId:"tb-exact",schoolYear:2026,screeningType:"공단 확인서"}}/>}</AdminGate>}/>
  <Route path="/firebase-admin/trainings" element={<TrainingAdmin/>}/>

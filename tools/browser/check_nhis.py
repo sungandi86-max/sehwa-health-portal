@@ -67,8 +67,8 @@ def check(browser, width):
     expect(page.get_by_text("예정: 2027-03-02", exact=False)).to_be_visible()
     page.screenshot(path=str(OUT / f"ui02-staff-{width}.png"), full_page=True)
     visit(page, "staff", "autumn")
-    page.once("dialog", lambda dialog: dialog.accept())
     page.get_by_role("button", name="유예 신청하기", exact=True).click()
+    page.get_by_role("dialog", name="건강검진 유예 신청").get_by_role("button", name="신청", exact=True).click()
     expect(page.get_by_text("저장했습니다.", exact=True)).to_be_visible()
 
     visit(page, "health", "autumn")

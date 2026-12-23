@@ -14,6 +14,32 @@ export const SCREENING_TYPE_OPTIONS = [
   { value: "other", label: "기타" },
 ];
 
+export const TB_ROUTE_OPTIONS = [
+  { value: "group", label: "학교 단체검진 참여", description: "학교에서 실시하는 단체 결핵검진에 참여" },
+  { value: "personal_evidence", label: "개인 검진 후 확인자료 제출", description: "공단검진·종합검진·채용검진·개별 병의원 검진 등" },
+  { value: "individual_review", label: "해당 없음 또는 개별 확인 필요", description: "검진 대상 여부나 예외 사항을 보건실과 확인" },
+];
+
+export function tbRouteGroup(value) {
+  if (["nhis", "employment", "individual", "personal_evidence"].includes(value)) return "personal_evidence";
+  if (["none", "other", "individual_review"].includes(value)) return "individual_review";
+  return value === "group" ? "group" : "unanswered";
+}
+
+export function tbRouteLabel(value) {
+  return TB_ROUTE_OPTIONS.find((option) => option.value === tbRouteGroup(value))?.label || "조사 미응답";
+}
+
+export function retainTbRouteDetail(original, choice) {
+  return tbRouteGroup(original) === choice ? original : choice;
+}
+
+export function countTbRouteGroups(items) {
+  const counts = { group: 0, personal_evidence: 0, individual_review: 0, unanswered: 0 };
+  for (const item of items) counts[tbRouteGroup(item.screeningType)] += 1;
+  return counts;
+}
+
 export function isHealthScreeningTypeQaHost(hostname) {
   return hostname === "sehwa-health-portal-git-qa-sungandi86-maxs-projects.vercel.app";
 }
@@ -23,7 +49,7 @@ export function isHealthScreeningTypeEnabledHost(hostname) {
 }
 
 export function screeningTypeLabel(value) {
-  return SCREENING_TYPE_OPTIONS.find((option) => option.value === value)?.label || "확인 필요";
+  return [...SCREENING_TYPE_OPTIONS, ...TB_ROUTE_OPTIONS].find((option) => option.value === value)?.label || "확인 필요";
 }
 
 export function personalTbEvidenceRequired(screeningType) {

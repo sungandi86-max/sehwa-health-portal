@@ -130,6 +130,20 @@ test("group route supports self and administrator writes with immutable history"
   assert.deepEqual(history.payload.history.map((item) => item.screeningType), ["group", "group"]);
 });
 
+test("new group choices save as distinct routes without writing the completion ledger", async () => {
+  const f = fixture();
+  const saved = await f.request("POST", { screeningType: "personal_evidence", expectedRevision: 0 });
+  assert.equal(saved.code, 200);
+  assert.equal(saved.payload.item.screeningType, "personal_evidence");
+  const admin = await f.request("POST", { scope: "admin", staffId: "self", screeningType: "individual_review", expectedRevision: 1 }, f.admin);
+  assert.equal(admin.code, 200);
+  assert.equal(admin.payload.item.screeningType, "individual_review");
+  const read = await f.request("GET");
+  assert.equal(read.payload.item.screeningType, "individual_review");
+  assert.equal(read.payload.item.selfChoice.screeningType, "personal_evidence");
+  assert.ok([...f.records.keys()].every((path) => path.startsWith("staff_health_screening_types_qa/")));
+});
+
 test("D: concurrent revisions permit one update and reject stale revision", async () => {
   const f = fixture();
   const input = { scope: "admin", staffId: "self", screeningType: "none", expectedRevision: 0 };

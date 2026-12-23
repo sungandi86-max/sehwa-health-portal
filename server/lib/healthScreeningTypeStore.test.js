@@ -4,7 +4,7 @@ import { healthScreeningTypeCollection, healthScreeningTypeDocumentId,
   HEALTH_SCREENING_TYPES, readHealthScreeningType, saveHealthScreeningType, validHealthScreeningTypeRecord } from "./healthScreeningTypeStore.js";
 
 test("stored route enum supports school group screening", () => {
-  assert.deepEqual([...HEALTH_SCREENING_TYPES], ["nhis", "employment", "individual", "group", "none", "other"]);
+  assert.deepEqual([...HEALTH_SCREENING_TYPES], ["nhis", "employment", "individual", "group", "none", "other", "personal_evidence", "individual_review"]);
   const migrated = { staffId: "fixture", schoolYear: 2026, environment: "qa", schemaVersion: 1, revision: 1,
     screeningType: "group", screeningTypeConfirmed: true, source: "legacy_firestore_backfill",
     selfChoice: null, confirmedBy: null, confirmedAt: null,

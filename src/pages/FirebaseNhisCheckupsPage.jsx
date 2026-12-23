@@ -4,6 +4,7 @@ import { Navigate, useSearchParams } from "react-router-dom";
 import { AdminWorkspaceLayout } from "../components/AdminWorkspaceLayout.jsx";
 import FirebaseStaffSubmissionAccessGate from "../components/FirebaseStaffSubmissionAccessGate.jsx";
 import NhisEdiImport, { NhisEdiComparison } from "../components/NhisEdiImport.jsx";
+import { NhisDeferralApplyButton } from "../components/NhisDeferralApplyButton.jsx";
 import { hasNhisEarlySurvey } from "../../common/nhisSurveyPolicy.js";
 import { PortalBackToHome, PortalPageHeader, PortalPageLayout } from "../components/PortalSubpageLayout.jsx";
 import { filterNhisRoster, nextDeferralState, nhisCalendarYear, nhisEntry, nhisPreviewEnabled, requestNhis, summarizeNhisRoster } from "../lib/nhisCheckups.js";
@@ -202,11 +203,8 @@ function SelfPanel({ data, year, save, busy }) {
         : periodReason(window?.yearEnd, today, "공단 미수검으로 확인된 대상자만 유예 희망을 제출할 수 있습니다.")}</p>}
       <p className="text-sm text-[#43556D]">실제 공단 유예 처리는 행정실에서 진행합니다.</p>
       {!requested && capabilities.yearEnd && <div className="flex justify-end">
-        <button type="button" className={`${primary} h-11`} disabled={busy} onClick={() => {
-          if (globalThis.confirm("건강검진 유예 신청을 희망하십니까? 실제 공단 유예 처리는 행정실에서 진행합니다.")) {
-            save("yearEnd", { choice: "defer_requested" }, { expectedRevision: item?.revision || 0 });
-          }
-        }}>유예 신청하기</button>
+        <NhisDeferralApplyButton year={year} disabled={busy}
+          onApply={() => save("yearEnd", { choice: "defer_requested" }, { expectedRevision: item?.revision || 0 })} />
       </div>}
     </section>;
   return <>
