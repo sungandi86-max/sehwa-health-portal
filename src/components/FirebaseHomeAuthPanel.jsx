@@ -1,3 +1,5 @@
+import { useNhisSelf } from "./useNhisSelf.js";
+import { NHIS_EDI_PATH, nhisPreviewEnabled } from "../lib/nhisCheckups.js";
 import { useEffect, useMemo, useState } from "react";
 import { onAuthStateChanged } from "firebase/auth";
 import { Link } from "react-router-dom";
@@ -69,6 +71,7 @@ export default function FirebaseHomeAuthPanel({ className = "" }) {
   const displayName = getInternalDisplayName({ profile, user }) || "교직원";
   const roleLabel = getPrimaryRoleLabel(assignment);
   const canOpenDashboard = useMemo(() => assignment?.active === true && (isHealthTeacher(assignment) || isAdmin(assignment)), [assignment]);
+  const nhis = useNhisSelf(nhisPreviewEnabled() ? user?.uid : null);
   const canOpenMyStatus = useMemo(() => canOpenMySubmissionStatus(assignment), [assignment]);
   const canRequestHomeroomAccess = useMemo(() => {
     return (
@@ -220,8 +223,13 @@ export default function FirebaseHomeAuthPanel({ className = "" }) {
               to="/firebase-submissions"
               className="inline-flex min-h-9 items-center justify-center rounded-[9px] bg-[#0D4EA6] px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-[#183B8F]"
             >
-              제출·보고 센터
+              제출·신청·보고 센터
             </Link>
+            {nhis?.data?.capabilities?.clerk === true && (
+              <Link to={NHIS_EDI_PATH} className="inline-flex min-h-9 items-center rounded-[9px] border border-[#C8D8FF] bg-white px-3 text-xs font-semibold text-[#0D4EA6]">
+                행정실 EDI 업무
+              </Link>
+            )}
             {canOpenMyStatus && (
               <Link
                 to="/my-submission-status"

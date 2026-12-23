@@ -9,3 +9,15 @@ test('shared portal navigation keeps distinct services and marks nested routes w
  assert.equal(isPortalMenuActive('/training-reports','/training'),false);
  assert.equal(isPortalMenuActive('/firebase-faq','/firebase-faq'),true);
 });
+
+test('staff tasks precede three reference cards in the shared navigation', () => {
+  assert.deepEqual(portalMenuItems.map(({title, href}) => [title, href]), [
+    ['제출·신청·보고 센터', '/firebase-submissions'],
+    ['나의 제출·이수 현황', '/my-submission-status'],
+    ['교직원 교육센터', '/training'],
+    ['학생 건강관리 확인', '/student-care'],
+    ['교육 자료실', '/firebase-education'],
+    ['건강정보·이벤트', '/resources'],
+    ['FAQ', '/firebase-faq'],
+  ]);
+});

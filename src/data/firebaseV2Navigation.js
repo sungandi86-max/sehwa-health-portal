@@ -11,22 +11,10 @@ import {
 export const firebaseV2MenuItems = [
   {
     id: "upload",
-    title: "제출·보고 센터",
-    description: "CPR, 결핵검진, 채용검진, 감염병 보고",
+    title: "제출·신청·보고 센터",
+    description: "이수증·확인서 제출, 검진 유예 신청, 감염병 보고",
     href: "/firebase-submissions",
     featured: true,
-  },
-  {
-    id: "today",
-    title: "오늘의 보건실",
-    description: "보건실 운영 안내와 오늘의 공지",
-    href: "/today",
-  },
-  {
-    id: "checkup",
-    title: "검진·검사 안내",
-    description: "현재 안내 중인 검진·검사",
-    href: "/firebase-checkups",
   },
   {
     id: "education",

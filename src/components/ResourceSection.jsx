@@ -7,9 +7,11 @@ const btnCls = "inline-flex min-h-10 w-full items-center justify-center rounded-
 const SECTION_BUTTON_MAP = {
   "자료실 열기": "/resources",
   "자료실로 이동": "/resources",
-  "제출·업로드 센터": "/upload",
-  "업로드 센터": "/upload",
-  "제출하기": "/upload",
+  "제출·업로드 센터": "/firebase-submissions",
+  "제출·보고 센터": "/firebase-submissions",
+  "제출·신청·보고 센터": "/firebase-submissions",
+  "업로드 센터": "/firebase-submissions",
+  "제출하기": "/firebase-submissions",
 };
 
 function getResourceGroupTitle(category) {
@@ -60,13 +62,13 @@ export default function ResourceSection({ items, loadFailed, isLoading = false }
   const filtered = category === "전체" ? items : items.filter((item) => item.category === category);
   const groupedResources = useMemo(() => [...groupResources(filtered).entries()], [filtered]);
   const emptyMessage = loadFailed
-    ? "건강정보/이벤트를 불러오지 못했습니다. 잠시 후 다시 확인해주세요."
-    : "표시할 건강정보/이벤트 데이터가 없습니다.";
+    ? "건강정보·이벤트를 불러오지 못했습니다. 잠시 후 다시 확인해주세요."
+    : "표시할 건강정보·이벤트 데이터가 없습니다.";
 
   return (
     <section id="resources" className="mx-auto max-w-6xl scroll-mt-24 px-4 py-8">
       <SectionTitle
-        title="건강정보/이벤트"
+        title="건강정보·이벤트"
         description="보건 관련 안내문, 참고 자료 링크, 보건실 이벤트를 모아두는 공간입니다."
       />
       {isLoading ? (

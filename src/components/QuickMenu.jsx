@@ -4,9 +4,9 @@ import { Badge } from "./ui.jsx";
 
 const ROUTE_MAP = {
   today: "/today",
-  upload: "/upload",
-  checkup: "/checkup",
-  education: "/education",
+  upload: "/firebase-submissions",
+  checkup: "/firebase-submissions",
+  education: "/firebase-education",
   homeroom: "/homeroom",
   studentCare: "/student-care",
   resources: "/resources",
@@ -26,7 +26,7 @@ const MENU_TONES = {
     tile: "border-[#C8F0E2] bg-[#DDF8EE] text-[#08754B]",
     cta: "text-[#08754B]",
   },
-  checkup: {
+  myStatus: {
     card: "border-[#E4DDFB] bg-[#F7F3FF]",
     tile: "border-[#DDD2FB] bg-[#EFE8FF] text-[#5B45C4]",
     cta: "text-[#5B45C4]",
@@ -77,7 +77,7 @@ function MenuIcon({ id }) {
       </svg>
     );
   }
-  if (id === "checkup" || id === "studentCare") {
+  if (id === "myStatus" || id === "studentCare") {
     return (
       <svg viewBox="0 0 24 24" className="h-5 w-5" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
         <circle cx="12" cy="8" r="3.3" />
@@ -113,13 +113,14 @@ function MenuIcon({ id }) {
   );
 }
 
-export default function QuickMenu({ items = quickMenuItems, className = "", variant = "default" }) {
+export default function QuickMenu({ items = quickMenuItems, className = "", heading, columns = 4, variant = "default" }) {
   const navigate = useNavigate();
   const isPortalCompact = variant === "portalCompact";
 
   return (
     <section className={`mx-auto w-full max-w-6xl px-3 sm:px-4 lg:max-w-[1280px] ${isPortalCompact ? "pb-2.5" : "pb-6 md:pb-10"} ${className}`}>
-      <div className={`grid auto-rows-fr grid-cols-1 ${isPortalCompact ? "gap-3 sm:grid-cols-2 lg:grid-cols-4" : "gap-2.5 sm:gap-3 md:grid-cols-2 lg:grid-cols-4 lg:gap-4"}`}>
+      {heading && <h2 className="mb-2 text-base font-bold text-[#102047]">{heading}</h2>}
+      <div className={`grid auto-rows-fr grid-cols-1 ${isPortalCompact ? `gap-3 sm:grid-cols-2 ${columns === 3 ? "lg:grid-cols-3" : "lg:grid-cols-4"}` : "gap-2.5 sm:gap-3 md:grid-cols-2 lg:grid-cols-4 lg:gap-4"}`}>
         {items.map((item) => {
           const tone = MENU_TONES[item.id] || MENU_TONES.default;
           const target = item.href || ROUTE_MAP[item.id] || "/";

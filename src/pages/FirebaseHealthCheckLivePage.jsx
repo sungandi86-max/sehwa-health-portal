@@ -108,7 +108,7 @@ export default function FirebaseHealthCheckLivePage() {
         <PortalPageLayout>
           <PortalBackToHome />
           <PortalPageHeader
-            label="검진·검사 안내"
+            label="별도검사"
             title="별도검사 일정·진행 현황"
             description="학급별 예정 시간과 진행 순서를 확인합니다. 시간은 현장 상황에 따라 달라집니다."
             identity={(

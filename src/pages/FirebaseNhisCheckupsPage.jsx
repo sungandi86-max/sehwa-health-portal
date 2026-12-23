@@ -670,7 +670,7 @@ export function NhisWorkspace({ initialYear = nhisCalendarYear(), entry, display
   return <PortalPageLayout>
     <div className={mode === "self" ? "mx-auto w-full max-w-3xl space-y-3" : "contents"}>
       <PortalBackToHome />
-      <PortalPageHeader label="검진·검사 안내" title="교직원 공단 건강검진" />
+      <PortalPageHeader label="교직원 업무" title="교직원 공단 건강검진" />
       {content}
     </div>
   </PortalPageLayout>;
@@ -679,7 +679,7 @@ export function NhisWorkspace({ initialYear = nhisCalendarYear(), entry, display
 export default function FirebaseNhisCheckupsPage() {
   const [params] = useSearchParams();
   const entry = params.get("view");
-  if (!nhisPreviewEnabled()) return <Navigate to="/firebase-checkups" replace />;
+  if (!nhisPreviewEnabled()) return <Navigate to="/my-submission-status" replace />;
   return <FirebaseStaffSubmissionAccessGate readOnly accessTitle="교직원 공단 건강검진">
     {({ user, displayName }) => <NhisWorkspace key={`${user.uid}:${entry}`} entry={entry} displayName={displayName} />}
   </FirebaseStaffSubmissionAccessGate>;

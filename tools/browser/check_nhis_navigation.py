@@ -7,14 +7,14 @@ from playwright.sync_api import expect, sync_playwright
 
 base = f"http://127.0.0.1:{int(os.environ.get('BROWSER_FIXTURE_PORT', '4183'))}"
 out = Path(os.environ["NHIS_BROWSER_OUTPUT"])
-with sync_playwright() as tools, tools.chromium.launch(channel="chrome", headless=True) as browser:
+with sync_playwright() as tools, tools.chromium.launch(executable_path=os.environ.get("CHROMIUM_PATH"), channel=None if os.environ.get("CHROMIUM_PATH") else "chrome", headless=True) as browser:
     for width in (1440, 390):
         context = browser.new_context(viewport={"width": width, "height": 900})
         page = context.new_page()
         page.route("**/*", lambda route: route.continue_() if route.request.url.startswith(base + "/") else route.abort())
-        page.goto(f"{base}/fixture/nhis?role=clerk&phase=autumn&links=1")
+        page.goto(f"{base}/?role=clerk&phase=autumn&menuDemo=1")
         expect(page.get_by_role("link", name="행정실 EDI 업무")).to_have_attribute("href", "/firebase-checkups/nhis?view=edi")
-        page.goto(f"{base}/fixture/nhis?role=staff&phase=autumn&links=1")
+        page.goto(f"{base}/firebase-submissions?role=staff&phase=autumn&menuDemo=1")
         apply = page.get_by_role("button", name="유예 신청하기")
         expect(apply).to_be_enabled()
         original_url = page.url
@@ -38,17 +38,14 @@ with sync_playwright() as tools, tools.chromium.launch(channel="chrome", headles
         expect(page.get_by_role("region", name="학생 검진·별도검사")).to_have_count(0)
         for label in ["1학년 건강검진 안내", "2·3학년 결핵검진 안내", "2·3학년 소변검사 안내"]:
             expect(page.get_by_text(label, exact=True)).to_have_count(0)
+        page.goto(f"{base}/fixture/nhis?role=staff&phase=autumn&links=1")
         expect(page.get_by_role("link", name="결핵검진 자료 보기")).not_to_be_visible()
         page.locator("summary").get_by_text("교직원 결핵검진 안내", exact=True).click()
         expect(page.get_by_role("link", name="결핵검진 자료 보기")).to_be_visible()
         page.screenshot(path=str(out / f"nhis-checkups-entry-{width}.png"))
-        for option in ["live", "published"]:
-            page.goto(f"{base}/fixture/nhis?role=staff&phase=autumn&links=1&{option}=1")
-            expect(page.get_by_role("region", name="학생 검진·별도검사")).to_be_visible()
-            expect(page.get_by_role("link", name="일정·진행 현황 보기")).to_have_attribute("href", "/firebase-checkups/live")
-            expect(page.get_by_text("1학년 건강검진 안내", exact=True)).to_have_count(0)
-            assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
-        page.goto(f"{base}/fixture/nhis?role=staff&phase=spring&links=1")
+        expect(page.get_by_role("link", name="일정·진행 현황 보기")).to_have_count(0)
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+        page.goto(f"{base}/firebase-submissions?role=staff&phase=spring&menuDemo=1")
         expect(apply).to_have_count(0)
         page.goto(f"{base}/fixture/nhis?role=staff&phase=autumn&status=1")
         expect(page.get_by_text("미수검", exact=True)).to_be_visible()

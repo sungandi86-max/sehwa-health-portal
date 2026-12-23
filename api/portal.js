@@ -36,12 +36,12 @@ function buildHomeResponse(portal, now = new Date()) {
   const educationSchedules = (portal?.educations || []).map((item) => ({
     ...item,
     sourceType: "education",
-    href: "/education",
+    href: "/firebase-education",
   }));
   const checkupSchedules = (portal?.checkups || []).map((item) => ({
     ...item,
     sourceType: "checkup",
-    href: "/checkup",
+    href: "/firebase-submissions",
   }));
   const noticeSchedules = notices.map((item) => ({
     ...item,

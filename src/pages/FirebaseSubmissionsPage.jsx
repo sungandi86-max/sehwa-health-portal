@@ -1,3 +1,5 @@
+import { useDeferralCard } from "../components/useDeferralCard.jsx";
+import { nhisPreviewEnabled } from "../lib/nhisCheckups.js";
 import { useEffect, useMemo, useState } from "react";
 import { onAuthStateChanged } from "firebase/auth";
 import { Link } from "react-router-dom";
@@ -9,7 +11,6 @@ import {
 } from "../data/individualHealthCheckupSubmission.js";
 import FirebaseAccessRequestAction from "../components/FirebaseAccessRequestAction.jsx";
 import FirebaseSignInActions from "../components/FirebaseSignInActions.jsx";
-import SubmitModal from "../components/SubmitModal.jsx";
 import {
   PortalBackToHome,
   PortalPageHeader,
@@ -32,25 +33,17 @@ import { ensureTeamStaffAssignment } from "../lib/teamStaffAccess.js";
 const SUBMISSION_ROUTES = {
   cpr: "/firebase-submit/cpr",
   tb: "/firebase-submit/tb",
-  recruit: "/firebase-submit/recruit",
   infection: "/firebase-submit/infection",
 };
 
 const SUBMISSION_ACTION_LABELS = {
   cpr: "이수증 제출하기",
   tb: INDIVIDUAL_HEALTH_CHECKUP_UPLOAD_BUTTON_LABEL,
-  recruit: "확인 요청하기",
   infection: "발생 보고하기",
-  tb_registration: "단체검진 신청하기",
 };
 
 const cardActionClass =
   "inline-flex min-h-10 w-full items-center justify-center rounded-[10px] border border-[#0D4EA6] bg-[#0D4EA6] px-4 py-2 text-sm font-semibold text-white transition hover:border-[#183B8F] hover:bg-[#183B8F] focus:outline-none focus:ring-4 focus:ring-[#0D4EA6]/15 sm:w-fit";
-
-const INTERNAL_TB_REGISTRATION_GUIDE_MARKERS = [
-  "노출시작일",
-  "노출종료일",
-];
 
 const SHEET_SUBMISSION_TYPES = {
   cpr: {
@@ -77,12 +70,10 @@ const SHEET_SUBMISSION_TYPES = {
 };
 
 const SHEET_SUBMISSION_TYPE_ORDER = ["cpr", "tb_registration", "tb", "recruit", "infection"];
-const STAFF_SUBMISSION_TYPES = new Set(["cpr", "tb_registration", "tb", "recruit"]);
-
 function getCanonicalSubmissionItems(items) {
   const remoteItemsByType = new Map(items.map((item) => [item.submissionType, item]));
 
-  const fixedItems = firebaseV2SubmissionItems.flatMap((baseItem) => {
+  return firebaseV2SubmissionItems.flatMap((baseItem) => {
     const remoteItem = remoteItemsByType.get(baseItem.submissionType);
     if (!remoteItem) return [];
 
@@ -94,12 +85,6 @@ function getCanonicalSubmissionItems(items) {
     };
   });
 
-  const extraItems = items.filter((item) => item.submissionType === "tb_registration");
-
-  return [...fixedItems, ...extraItems].sort((left, right) => {
-    if (left.order !== right.order) return left.order - right.order;
-    return left.title.localeCompare(right.title, "ko");
-  });
 }
 
 function normalizeSubmitValue(value) {
@@ -140,25 +125,12 @@ function resolveSheetSubmissionType(item) {
 function normalizePortalSubmissionItem(item, index) {
   const submissionType = resolveSheetSubmissionType(item);
   if (!submissionType) return null;
-  const guideText = item.fileGuide || item.guideText || "";
+  if (!SUBMISSION_ROUTES[submissionType]) return null;
   const normalizedItem = {
     id: item.id || `${submissionType}-${index}`,
-    title: item.title || (submissionType === "tb_registration" ? "교직원 결핵검진 단체검진 신청" : ""),
-    description:
-      item.description ||
-      (submissionType === "tb_registration" ? "교직원 단체 결핵검진 참여 여부를 신청합니다." : ""),
-    target: item.target || (submissionType === "tb_registration" ? "교직원" : ""),
-    documentType: item.documentType || (submissionType === "tb_registration" ? "선택형 신청" : ""),
     deadlineLabel: item.deadline || item.deadlineLabel || "상시",
-    guideText:
-      submissionType === "tb_registration" &&
-      INTERNAL_TB_REGISTRATION_GUIDE_MARKERS.some((marker) => String(guideText).includes(marker))
-        ? ""
-        : guideText,
-    buttonLabel: item.buttonText || item.buttonLabel || "",
     status: item.status || "접수 중",
     submissionType,
-    order: Number.isFinite(Number(item.order)) ? Number(item.order) : index,
   };
 
   return submissionType === "tb" ? applyIndividualHealthCheckupDisplay(normalizedItem) : normalizedItem;
@@ -178,11 +150,6 @@ function canUseInfection(assignment) {
       Number.isFinite(Number(assignment.classNo))
     )
   );
-}
-
-function canShowSubmissionItem(item, assignment) {
-  if (item.submissionType === "infection") return canUseInfection(assignment);
-  return STAFF_SUBMISSION_TYPES.has(item.submissionType);
 }
 
 function AccessMessage({ title, description, action, message }) {
@@ -229,15 +196,9 @@ function SubmissionCard({ item }) {
       documentType={item.documentType}
       guideText={item.guideText}
       action={
-        item.onOpen ? (
-          <button type="button" onClick={item.onOpen} className={cardActionClass}>
-            {buttonLabel} →
-          </button>
-        ) : (
           <Link to={href} className={cardActionClass}>
             {buttonLabel} →
           </Link>
-        )
       }
     />
   );
@@ -248,8 +209,6 @@ export default function FirebaseSubmissionsPage() {
   const [profile, setProfile] = useState(null);
   const [assignmentResult, setAssignmentResult] = useState(null);
   const [items, setItems] = useState([]);
-  const [tbConfig, setTbConfig] = useState(null);
-  const [modalType, setModalType] = useState(null);
   const [authState, setAuthState] = useState({ status: "loading", message: "" });
   const [itemsState, setItemsState] = useState({ status: "idle", message: "" });
   const [isWorking, setIsWorking] = useState(false);
@@ -258,12 +217,7 @@ export default function FirebaseSubmissionsPage() {
   const visibleItems = useMemo(
     () =>
       getCanonicalSubmissionItems(items)
-        .filter((item) => canShowSubmissionItem(item, assignment))
-        .map((item) =>
-          item.submissionType === "tb_registration"
-            ? { ...item, onOpen: () => setModalType("tb_registration") }
-            : item,
-        ),
+        .filter((item) => item.submissionType !== "infection" || canUseInfection(assignment)),
     [assignment, items],
   );
   const displayName = getInternalDisplayName({ profile, user }) || "교직원";
@@ -327,13 +281,11 @@ export default function FirebaseSubmissionsPage() {
           .filter(Boolean);
         if (shouldIgnore) return;
         setItems(nextItems);
-        setTbConfig(portal?.tbConfig || null);
         setItemsState({ status: "success", message: "" });
       } catch (error) {
         if (shouldIgnore) return;
         console.error("[firebase-submissions] portal upload load failed", error);
         setItems([]);
-        setTbConfig(null);
         setItemsState({
           status: "error",
           message: "제출 항목을 불러오지 못했습니다. 잠시 후 다시 확인해주세요.",
@@ -387,14 +339,21 @@ export default function FirebaseSubmissionsPage() {
     }
   };
 
+  const { card, feedback } = useDeferralCard({ uid: nhisPreviewEnabled() ? user?.uid : null });
+  const cards = ["cpr", "tb", "nhis", "infection"].map((type) => {
+    if (type === "nhis") return card;
+    const item = visibleItems.find((entry) => entry.submissionType === type);
+    return item && <SubmissionCard key={type} item={item} />;
+  }).filter(Boolean);
+
   if (authState.status === "loading") {
-    return <AccessMessage title="제출·보고 센터" description="로그인 상태와 현재 학기 권한을 확인하고 있습니다." />;
+    return <AccessMessage title="제출·신청·보고 센터" description="로그인 상태와 현재 학기 권한을 확인하고 있습니다." />;
   }
 
   if (!user) {
     return (
       <AccessMessage
-        title="제출·보고 센터"
+        title="제출·신청·보고 센터"
         description="교사: Teams · 그 외 교직원: Google"
         action={
           <FirebaseSignInActions
@@ -412,9 +371,9 @@ export default function FirebaseSubmissionsPage() {
     <PortalPageLayout>
       <PortalBackToHome />
       <PortalPageHeader
-        label="제출·보고 센터"
-        title="제출·보고 센터"
-        description="교직원 제출 및 학생 관련 보고 업무를 확인할 수 있습니다."
+        label="교직원 업무"
+        title="제출·신청·보고 센터"
+        description="교직원 자료 제출, 검진 유예 신청 및 감염병 보고 업무를 확인할 수 있습니다."
         guide="staffSubmissions"
         identity={(
           <>
@@ -448,11 +407,11 @@ export default function FirebaseSubmissionsPage() {
         <section className="rounded-[14px] border border-[#DDEAE7] bg-white p-3 sm:p-4">
           <div className="flex flex-col gap-2 sm:flex-row sm:items-end sm:justify-between">
             <div>
-              <h2 className="text-base font-semibold text-[#102047]">제출 항목</h2>
-              <p className="mt-0.5 text-xs text-[#627083]">현재 접수 중인 제출·보고 항목</p>
+              <h2 className="text-base font-semibold text-[#102047]">업무 항목</h2>
+              <p className="mt-0.5 text-xs text-[#627083]">현재 접수 중인 제출·신청·보고 항목</p>
             </div>
             <span className="w-fit rounded-[8px] border border-[#DDEAE7] bg-[#F8FAFA] px-2.5 py-1 text-xs font-semibold text-[#627083]">
-              {visibleItems.length}개 항목
+              {cards.length}개 항목
             </span>
           </div>
 
@@ -470,21 +429,19 @@ export default function FirebaseSubmissionsPage() {
             </p>
           )}
 
-          {itemsState.status === "success" && visibleItems.length === 0 && (
+          {itemsState.status === "success" && cards.length === 0 && (
             <p className="mt-4 rounded-[12px] border border-[#DDEAE7] bg-[#F7FBF9] p-4 text-sm font-semibold text-[#627083]">
               현재 표시할 제출 항목이 없습니다.
             </p>
           )}
 
-          {itemsState.status === "success" && visibleItems.length > 0 && (
+          {cards.length > 0 && (
             <div className="mt-4 grid gap-3 md:grid-cols-2">
-              {visibleItems.map((item) => <SubmissionCard key={item.id} item={item} />)}
+              {cards}
             </div>
           )}
+          {feedback}
         </section>
-        {modalType && (
-          <SubmitModal type={modalType} onClose={() => setModalType(null)} tbConfig={tbConfig} />
-        )}
     </PortalPageLayout>
   );
 }

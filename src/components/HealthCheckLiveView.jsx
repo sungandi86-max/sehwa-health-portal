@@ -77,7 +77,7 @@ export default function HealthCheckLiveView({
     return <ScheduleState title="검사 일정을 확인하고 있습니다." description="잠시만 기다려 주세요." />;
   }
   if (sessionState.status === "configuration") {
-    return <ScheduleState title="별도검사 일정 연결을 준비하고 있습니다." description="현재는 검진·검사 안내를 이용해 주세요." tone="warning" />;
+    return <ScheduleState title="별도검사 일정 연결을 준비하고 있습니다." description="잠시 후 다시 확인해 주세요." tone="warning" />;
   }
   if (sessionState.status === "error") {
     return <ScheduleState title="일정을 불러오지 못했습니다." description="네트워크 상태를 확인한 뒤 새로고침해 주세요." tone="error" />;

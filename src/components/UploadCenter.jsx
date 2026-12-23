@@ -255,7 +255,7 @@ export default function UploadCenter({
           <div className="flex flex-col gap-3 md:flex-row md:items-start md:justify-between">
             <div className="min-w-0">
               <h1 className="text-[22px] font-bold leading-tight text-[#102047] sm:text-2xl">
-                {publicMode ? "결핵검진 진료회신 제출" : "제출·보고 센터"}
+                {publicMode ? "결핵검진 진료회신 제출" : "제출·신청·보고 센터"}
               </h1>
               <p className="mt-1.5 max-w-3xl text-sm font-normal leading-6 text-[#627083]" style={{ wordBreak: "keep-all" }}>
                 {publicMode
@@ -282,7 +282,7 @@ export default function UploadCenter({
           <div className="flex items-center justify-between gap-3 px-1 pb-3">
             <div>
               <h2 className="text-base font-semibold text-[#102047]">제출 항목</h2>
-              {!publicMode && <p className="mt-0.5 text-xs text-[#627083]">현재 접수 중인 제출·보고 항목</p>}
+              {!publicMode && <p className="mt-0.5 text-xs text-[#627083]">현재 접수 중인 제출·신청·보고 항목</p>}
             </div>
             <span className="shrink-0 rounded-[8px] border border-[#DDEAE7] bg-[#F8FAFA] px-2.5 py-1 text-xs font-semibold text-[#627083]">{rows.length}개 항목</span>
           </div>

@@ -124,7 +124,7 @@ export function TrainingDetailView({ displayName, state }) {
           <h3 className="text-sm font-bold text-[#102047]">교육자료</h3>
           {item.materials.length ? <ul className="mt-2 space-y-2">{item.materials.map((material, index) => <li key={`${material.title}-${index}`} className="min-w-0 break-keep break-words text-[13px]">{material.url ? <a href={material.url} target="_blank" rel="noopener noreferrer" className="font-semibold text-[#0D4EA6] underline underline-offset-2">{material.title}</a> : <span className="text-[#627083]">{material.title} · 자료 준비 중</span>}</li>)}</ul> : <p className="mt-1 text-[13px] text-[#627083]">등록된 자료가 없습니다.</p>}
         </section>
-        <p className="rounded-[12px] border border-[#DDEAE7] bg-[#F8FAFA] p-3 break-keep text-[13px] text-[#627083]">QR 출석은 교육 현장에서 제공하는 유효한 QR을 스캔해 시작합니다. 교육 상세에서는 직접 출석할 수 없습니다. 개별 CPR 이수증은 제출·보고 센터에서 제출해 주세요.</p>
+        <p className="rounded-[12px] border border-[#DDEAE7] bg-[#F8FAFA] p-3 break-keep text-[13px] text-[#627083]">QR 출석은 교육 현장에서 제공하는 유효한 QR을 스캔해 시작합니다. 교육 상세에서는 직접 출석할 수 없습니다. 개별 CPR 이수증은 제출·신청·보고 센터에서 제출해 주세요.</p>
       </>}
     </FirebaseV2PageShell>
   );

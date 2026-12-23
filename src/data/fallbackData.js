@@ -9,12 +9,12 @@ export const appConfig = {
 
 export const quickMenuItems = [
   { id: "today", title: "오늘의 보건실", description: "오늘 또는 이번 주 확인할 보건 업무", icon: "📌" },
-  { id: "upload", title: "제출·업로드 센터", description: "이수증·검진 확인증·감염병 보고 자료 제출", icon: "📤", featured: true },
+  { id: "upload", title: "제출·신청·보고 센터", description: "이수증·검진 확인증·감염병 보고 자료 제출", icon: "📤", featured: true },
   { id: "checkup", title: "검진·검사 안내", description: "1학년 건강검진, 2·3학년 결핵검진·소변검사", icon: "🩺" },
   { id: "education", title: "교육 자료실", description: "응급처치·예방교육·인식개선 자료", icon: "🎬" },
   { id: "homeroom", title: "담임 협조 요청", description: "회수, 확인, 전달이 필요한 항목", icon: "✅" },
   { id: "studentCare", title: "학생 건강관리 확인", description: "권한이 필요한 학생 건강관리 자료와 보건실 소재를 확인하는 메뉴입니다.", icon: "🔐🩺" },
-  { id: "resources", title: "건강정보/이벤트", description: "보건 안내문, 참고 자료, 보건실 이벤트", icon: "📋" },
+  { id: "resources", title: "건강정보·이벤트", description: "보건 안내문, 참고 자료, 보건실 이벤트", icon: "📋" },
   { id: "faq", title: "FAQ", description: "자주 묻는 질문 확인", icon: "❔" }
 ];
 
@@ -36,8 +36,8 @@ export const noticeItems = [
     date: "별도 안내일까지",
     target: "교직원",
     description:
-      "학교 단체검진 외에 개별적으로 건강검진을 받은 경우 제출·업로드 센터에서 확인 가능한 자료를 제출해주세요.",
-    actionText: "제출·업로드 센터에서 확인서 제출",
+      "학교 단체검진 외에 개별적으로 건강검진을 받은 경우 제출·신청·보고 센터에서 확인 가능한 자료를 제출해주세요.",
+    actionText: "제출·신청·보고 센터에서 확인서 제출",
     status: "접수 중",
     badgeType: "green"
   },
@@ -55,7 +55,7 @@ export const noticeItems = [
 ];
 
 export const uploadIntro = {
-  title: "제출·업로드 센터",
+  title: "제출·신청·보고 센터",
   description: "교직원 보건 관련 이수증 및 검진 확인 자료를 제출하는 공간입니다.",
   notice: "제출 자료는 보건 업무 확인 목적으로만 사용되며, 앱 화면에는 개인별 제출 자료가 표시되지 않습니다.",
   subNotice: "제출 후 확인까지 시간이 걸릴 수 있습니다. 파일 제출이 어려우면 보건실에 문의하세요."
@@ -368,7 +368,7 @@ export const messageTemplates = [
     title: "개별 건강검진 확인서 제출 안내",
     category: "교직원 검진",
     content:
-      "안녕하세요, 보건실입니다.\n\n학교 단체검진 외에 개별적으로 건강검진을 받은 경우,\n온라인 보건실의 제출·업로드 센터에서 확인 가능한 자료를 제출해주시기 바랍니다.\n\n검사 결과 수치 등 불필요한 건강정보는 제출하지 마세요.\n제출 후 보건실 확인까지 시간이 소요될 수 있습니다.\n감사합니다."
+      "안녕하세요, 보건실입니다.\n\n학교 단체검진 외에 개별적으로 건강검진을 받은 경우,\n온라인 보건실의 제출·신청·보고 센터에서 확인 가능한 자료를 제출해주시기 바랍니다.\n\n검사 결과 수치 등 불필요한 건강정보는 제출하지 마세요.\n제출 후 보건실 확인까지 시간이 소요될 수 있습니다.\n감사합니다."
   },
   {
     title: "채용검진 대체 인정 확인 안내",
@@ -385,7 +385,7 @@ export const messageTemplates = [
 ];
 
 export const faqItems = [
-  { question: "개별 건강검진 확인서는 어디에 제출하나요?", answer: "제출·업로드 센터의 '개별 건강검진 확인서 제출' 메뉴에서 업로드해주세요." },
+  { question: "개별 건강검진 확인서는 어디에 제출하나요?", answer: "제출·신청·보고 센터의 '개별 건강검진 확인서 제출' 메뉴에서 업로드해주세요." },
   { question: "채용검진을 받았는데 결핵검진으로 인정되나요?", answer: "채용검진 서류를 이미 행정실에 제출하신 경우 보건실 앱에 결과지를 다시 업로드하지 않으셔도 됩니다. 보건실에서는 흉부 X-ray 검진일자 확인만 필요하므로 '채용검진 대체 인정 확인 요청' 메뉴에서 확인 요청만 접수해주세요." },
   { question: "채용검진 결과지를 앱에 업로드해야 하나요?", answer: "아니요. 채용검진 결과지 전체에는 보건 업무 목적과 직접 관련 없는 건강정보가 포함될 수 있으므로, 앱에서는 채용검진 결과지 파일을 받지 않습니다." },
   { question: "요보호학생 자료가 열리지 않습니다.", answer: "학생 건강관리 자료는 권한이 부여된 교직원만 열람 가능합니다. 권한이 필요한 경우 보건실로 문의해주세요." },

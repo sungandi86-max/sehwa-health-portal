@@ -22,10 +22,10 @@ test("secondary Firebase integration is read-only and cannot access student coll
   assert.doesNotMatch(client, /addDoc|setDoc|updateDoc|deleteDoc|writeBatch/);
 });
 
-test("checkup landing page links to the live schedule without replacing existing guidance", () => {
+test("staff guidance keeps the live schedule in the admin menu only", () => {
   const page = read("./pages/FirebaseCheckupsPage.jsx");
-  assert.match(page, /별도검사 일정·진행 현황/);
-  assert.match(page, /href="\/firebase-checkups\/live"/);
+  assert.match(read("./data/adminNavigation.js"), /firebase-checkups\/live\?view=admin/);
+  assert.doesNotMatch(page, /href="\/firebase-checkups\/live"/);
   assert.match(page, /getActiveCheckups/);
 });
 

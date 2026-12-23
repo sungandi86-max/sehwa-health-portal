@@ -61,17 +61,19 @@ export function isValidUrl(url) {
 const SECTION_BUTTON_MAP = {
   "자료실 열기": "/resources",
   "자료실로 이동": "/resources",
-  "제출·업로드 센터": "/upload",
-  "업로드 센터": "/upload",
-  "제출하기": "/upload",
+  "제출·업로드 센터": "/firebase-submissions",
+  "제출·보고 센터": "/firebase-submissions",
+  "제출·신청·보고 센터": "/firebase-submissions",
+  "업로드 센터": "/firebase-submissions",
+  "제출하기": "/firebase-submissions",
 };
 
 // 섹션 ID → 경로 매핑 (scrollTarget용)
 const SECTION_ID_TO_ROUTE = {
   today: "/today",
-  upload: "/upload",
-  checkup: "/checkup",
-  education: "/education",
+  upload: "/firebase-submissions",
+  checkup: "/firebase-submissions",
+  education: "/firebase-education",
   homeroom: "/homeroom",
   studentCare: "/student-care",
   resources: "/resources",

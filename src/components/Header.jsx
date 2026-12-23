@@ -57,7 +57,7 @@ export default function Header() {
   const navItems = portalMenuItems;
   const currentMenu = navItems.find(item=>isPortalMenuActive(location.pathname,item.href));
   const canOpenAdmin = currentUser && assignment?.active === true && (isHealthTeacher(assignment) || isAdmin(assignment));
-  const staffEntryLabel = currentUser ? "제출·보고" : "교직원 로그인";
+  const staffEntryLabel = currentUser ? "제출·신청·보고" : "교직원 로그인";
 
   return (
     <header className="sticky top-0 z-50 border-b border-[#DDEAE7] bg-white/92 shadow-[var(--shh-soft-shadow)] backdrop-blur">

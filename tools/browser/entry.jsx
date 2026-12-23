@@ -1,7 +1,8 @@
+import Center from "../../src/pages/FirebaseSubmissionsPage.jsx";
 import Header from "../../src/components/Header.jsx";
 import { demoDates } from "./nhisDemoDates.js";
 import { NhisWorkspace } from "../../src/pages/FirebaseNhisCheckupsPage.jsx";
-import { CheckupGuidance, NhisCheckupsEntry, StudentCheckupGroup } from "../../src/pages/FirebaseCheckupsPage.jsx";
+import { CheckupGuidance } from "../../src/pages/FirebaseCheckupsPage.jsx";
 import Home from "../../src/pages/HomePage.jsx";
 import HealthPanel from "../../src/components/HealthScreeningTypeAdminPanel.jsx";
 import HealthScreeningTypePanel from "../../src/components/HealthScreeningTypePanel.jsx";
@@ -63,13 +64,17 @@ const fixtureCheckups = [
  {id:'urine',title:'2·3학년 소변검사 안내',details:[]},
  {id:'staff-tb',title:'교직원 결핵검진 안내',details:[],linkLabel:'결핵검진 자료 보기',linkUrl:'https://example.test/tb'},
 ];
-function subscribeFixtureChecks({onData}) {
- onData([], {fromCache:false});
- return () => {};
-}
-function subscribeActiveFixtureChecks({onData}) {
- onData([{status:'inProgress',examDate:demoDates.autumn}], {fromCache:false});
- return () => {};
+// Keep the real home and center components on synthetic data in the loopback fixture.
+if (["/", "/firebase-submissions"].includes(location.pathname) && new URLSearchParams(location.search).has("menuDemo")) {
+ const localFetch = window.fetch.bind(window);
+ window.fetch = async (url, options = {}) => {
+  if (String(url).startsWith("/fixture-api/nhis?")) return localFetch(url, options);
+  if (String(url).includes("resource=nhis-checkups")) {
+   const data = await nhisFixtureRequest({calendarYear:2026}, options.body && JSON.parse(options.body), options.signal);
+   return Response.json(data);
+  }
+  return Response.json({ok:true, notices:[], schedules:[], uploads:["cpr","tb","infection"].map(submissionType=>({submissionType}))});
+ };
 }
 function NhisFixture() {
  const params=new URLSearchParams(location.search);
@@ -83,9 +88,6 @@ function NhisFixture() {
   <a href={link(role,'next')}>2027년 시연</a>
   {role==='clerk'&&phase==='autumn'&&<a href="/fixture-api/nhis-sample.pdf" download>합성 EDI PDF 다운로드</a>}
  </nav>{params.has('links') ? <main className="mx-auto max-w-3xl space-y-3 px-3">
-  <NhisCheckupsEntry uid={role} year={phase==='next'?2027:2026} request={nhisFixtureRequest} />
-  <StudentCheckupGroup today={demoDates[phase]} publicWindowOpen={params.has('published')}
-    subscribe={params.has('live') ? subscribeActiveFixtureChecks : subscribeFixtureChecks}/>
   <CheckupGuidance checkups={fixtureCheckups}/>
  </main> : params.has('status') ? <main className="mx-auto max-w-3xl px-3">
   <NhisStatusCard uid={role} year={phase==='next'?2027:2026} request={nhisFixtureRequest} />
@@ -93,6 +95,7 @@ function NhisFixture() {
   <NhisWorkspace initialYear={phase==='next'?2027:2026} entry={params.get('view') || (role==='health'?'admin':role==='clerk'?'edi':null)} request={nhisFixtureRequest}/>}</>;
 }
 createRoot(document.getElementById('root')).render(<BrowserRouter><Header/><Routes>
+ <Route path="/firebase-submissions" element={<Center/>}/>
  <Route path="/" element={<Home config={{appName:"합성 온라인 보건실",subtitle:"합성 테스트"}}/>}/>
  <Route path="/my-submission-status" element={<MyStatus/>}/>
  <Route path="/fixture/nhis" element={<NhisFixture/>}/>

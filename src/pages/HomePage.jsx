@@ -34,7 +34,6 @@ export default function HomePage({ config }) {
     privacyNotice: portalHomePrivacyNotice,
     managerNote: "",
   };
-  const restoredMenuItems = portalMenuItems;
 
   useEffect(() => {
     let shouldIgnore = false;
@@ -82,12 +81,12 @@ export default function HomePage({ config }) {
       const educationSchedules = sourceContentRef.current.educations.map((item) => ({
         ...item,
         sourceType: "education",
-        href: "/education",
+        href: "/firebase-education",
       }));
       const checkupSchedules = sourceContentRef.current.checkups.map((item) => ({
         ...item,
         sourceType: "checkup",
-        href: "/checkup",
+        href: "/firebase-submissions",
       }));
       const noticeSchedules = notices.map((item) => ({
         ...item,
@@ -137,7 +136,8 @@ export default function HomePage({ config }) {
           {formatHomeDate(new Date())}
         </p>
       </section>
-      <QuickMenu items={restoredMenuItems} variant="portalCompact" />
+      <QuickMenu heading="교직원 업무" items={portalMenuItems.slice(0, 4)} variant="portalCompact" />
+      <QuickMenu heading="보건 자료 및 정보" columns={3} items={portalMenuItems.slice(4)} variant="portalCompact" />
       <HomeDashboardSummary notices={homeContent.notices} schedules={homeContent.schedules} isLoading={homeContent.isLoading} />
       <PwaInstallCard />
     </>

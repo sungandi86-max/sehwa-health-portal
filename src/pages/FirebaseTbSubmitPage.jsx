@@ -1,3 +1,4 @@
+import { StaffTbGuidance } from "./FirebaseCheckupsPage.jsx";
 import { staffReceiptMessage } from "../lib/staffReceiptClient.js";
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
@@ -208,6 +209,7 @@ export default function FirebaseTbSubmitPage() {
             description="검진일자와 확인 가능한 최소 자료를 제출합니다."
             displayName={displayName}
           >
+          <StaffTbGuidance />
           <TbStatusGate staffId={assignment?.staffId || ""} forceCompleted={completedAfterSubmit}>
           <section className="grid gap-5 lg:grid-cols-[0.9fr_1.1fr]">
             <aside className="rounded-[30px] border border-[#DDEAE7] bg-white/95 p-6 shadow-[0_18px_48px_rgba(16,32,71,0.07)]">

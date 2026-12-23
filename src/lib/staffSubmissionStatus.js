@@ -35,8 +35,8 @@ const HOURLY_INSTRUCTOR_POSITIONS = new Set(["강사", "시간강사"]);
 
 const TASK_ACTIONS = {
   "tb-screening-2026": {
-    href: "/checkup",
-    label: "검진·검사 안내 보기",
+    href: "/firebase-submit/tb",
+    label: "개별 건강검진 확인서 제출",
   },
   "cpr-training-2026": {
     href: "/firebase-submit/cpr",

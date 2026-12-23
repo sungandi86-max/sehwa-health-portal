@@ -19,13 +19,11 @@ const AdminReceiptStatusPage = lazy(() => import("./pages/AdminReceiptStatusPage
 const AdminRoadmapPage = lazy(() => import("./pages/AdminRoadmapPage.jsx"));
 const AdminContentPage = lazy(() => import("./pages/AdminContentPage.jsx"));
 const AdminSubmissionConfigPage = lazy(() => import("./pages/AdminSubmissionConfigPage.jsx"));
-const CheckupPage = lazy(() => import("./pages/CheckupPage.jsx"));
 const EducationPage = lazy(() => import("./pages/EducationPage.jsx"));
 const FAQPage = lazy(() => import("./pages/FAQPage.jsx"));
 const FirebaseAccessRequestsPage = lazy(() => import("./pages/FirebaseAccessRequestsPage.jsx"));
 const FirebaseAdminInfectionsPage = lazy(() => import("./pages/FirebaseAdminInfectionsPage.jsx"));
 const FirebaseAdminSubmissionsPage = lazy(() => import("./pages/FirebaseAdminSubmissionsPage.jsx"));
-const FirebaseCheckupsPage = lazy(() => import("./pages/FirebaseCheckupsPage.jsx"));
 const FirebaseHealthCheckLivePage = lazy(() => import("./pages/FirebaseHealthCheckLivePage.jsx"));
 const FirebaseNhisCheckupsPage = lazy(() => import("./pages/FirebaseNhisCheckupsPage.jsx"));
 const FirebaseCprSubmitPage = lazy(() => import("./pages/FirebaseCprSubmitPage.jsx"));
@@ -151,7 +149,6 @@ export default function App() {
     "/admin/submission-config",
   ].includes(window.location.pathname) || !portalScope;
   const [portalData, setPortalData] = useState(null);
-  const [tbConfig, setTbConfig] = useState(null);
   const [isLoading, setIsLoading] = useState(!shouldSkipPortalPreload);
   const [isAuthRedirectReady, setIsAuthRedirectReady] = useState(false);
   const handleAuthRedirectReady = useCallback(() => {
@@ -171,7 +168,6 @@ export default function App() {
           throw new Error(portal.message || "Portal API error");
         }
         setPortalData(portal);
-        setTbConfig(portal?.tbConfig || { enabled: "FALSE" });
         setIsLoading(false);
       })
       .catch((error) => {
@@ -210,7 +206,7 @@ export default function App() {
                 <Route path="/"            element={<HomePage        config={liveAppConfig} />} />
                 <Route path="/today"       element={<TodayPage />} />
                 <Route path="/upload"      element={<UploadPage />} />
-                <Route path="/checkup"     element={<CheckupPage     tbConfig={tbConfig} />} />
+                <Route path="/checkup"     element={<Navigate to="/firebase-submissions" replace />} />
                 <Route path="/education"   element={<EducationPage />} />
                 <Route path="/homeroom"    element={<HomeroomPage />} />
                 <Route path="/student-care" element={<StudentCarePage items={liveStudentCare} />} />
@@ -218,7 +214,7 @@ export default function App() {
                 <Route path="/faq"         element={<FAQPage />} />
                 <Route path="/firebase-test" element={<FirebaseTestPage />} />
                 <Route path="/firebase-dashboard" element={<FirebaseDashboardPage />} />
-                <Route path="/firebase-checkups" element={<FirebaseCheckupsPage />} />
+                <Route path="/firebase-checkups" element={<Navigate to="/firebase-submissions" replace />} />
                 <Route path="/firebase-checkups/live" element={<FirebaseHealthCheckLivePage />} />
                 <Route path="/firebase-checkups/nhis" element={<FirebaseNhisCheckupsPage />} />
                 <Route path="/firebase-education" element={<FirebaseEducationPage />} />
