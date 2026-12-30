@@ -14,6 +14,7 @@ import { trainingAbsenceLabel } from "./trainingAbsenceStatus.js";
 import { makeTrainingRosterXlsx } from "./trainingFinalSheet.js";
 import { SignatureStorageError } from "./trainingSignatureStorage.js";
 import { TrainingSignatureConflictError } from "./trainingSignatureLedger.js";
+import { TrainingEventStore } from "./trainingEventStore.js";
 
 process.env.APP_ENV = "qa";
 process.env.QA_FIREBASE_PROJECT_ID = "isolated-health-qa";
@@ -1360,6 +1361,58 @@ test("runtime signature source is the readiness-gated ledger", async () => {
   assert.equal(await store.isSignatureSheetReady(), true);
 });
 
+
+test("messenger links share attendance rules while expiring, revoking and rotating independently from QR", async () => {
+  let clock = now().getTime();
+  const store = fakeStore();
+  const doc = { eventId: "EVENT-1", environment: "qa", ownerStaffId: "QA001", useStatus: "사용",
+    signatureOpenAt: open, signatureCloseAt: close };
+  const ref = { id: doc.eventId, get: async () => ({ id: doc.eventId, exists: true, data: () => ({ ...doc }) }) };
+  store.events = new TrainingEventStore({ database: () => ({
+    collection: () => ({ doc: () => ref }),
+    runTransaction: async (fn) => fn({ get: () => ref.get(), update: (_, data) => Object.assign(doc, data) }),
+  }) });
+  const { call } = harness({ store, now: () => new Date(clock) });
+  const manage = (action, token = "admin") => call("training-messenger-link", { method: "POST", token, body: { eventId: doc.eventId, action } });
+  const qr = await call("training-qr", { query: { eventId: doc.eventId } });
+  const issued = await manage("issue");
+  assert.equal(issued.statusCode, 200);
+  assert.equal(issued.body.link.expiresAt, new Date(close).toISOString());
+  assert.equal((await manage("revoke", "staff")).statusCode, 403);
+  const extract = (path) => new URL(path, "https://fixture.invalid").searchParams.get("challenge");
+  const challenge = extract(issued.body.link.path);
+  const check = (token = "staff", candidate = challenge) => call("training-attendance-check", { token, query: { eventId: doc.eventId, challenge: candidate } });
+  clock += 16 * 60 * 1000;
+  assert.equal((await check("staff", extract(qr.body.path))).statusCode, 403);
+  assert.equal((await check()).body.canSubmit, true);
+  assert.equal((await check("")).statusCode, 401);
+  const targets = store.values.targets;
+  store.values.targets = [TARGET_HEADERS];
+  assert.equal((await check()).body.canSubmit, false);
+  store.values.targets = targets;
+  assert.equal((await check("staff", challenge.replace(/.$/, (v) => v === "a" ? "b" : "a"))).statusCode, 403);
+  doc.useStatus = "미사용";
+  assert.equal((await check()).statusCode, 403);
+  assert.equal((await manage("issue")).statusCode, 409);
+  doc.useStatus = "사용";
+  doc.signatureCloseAt = new Date(clock).toISOString();
+  assert.equal((await check()).statusCode, 403);
+  doc.signatureCloseAt = close;
+  const submit = () => call("training-attendance-submit", { token: "staff", method: "POST", body: {
+    eventId: doc.eventId, challenge, signature: `data:image/png;base64,${inkPng().toString("base64")}`,
+  } });
+  assert.equal((await submit()).statusCode, 200);
+  assert.equal((await submit()).statusCode, 409);
+  assert.equal(store.calls.appended, 1);
+  assert.equal((await manage("revoke")).body.link, null);
+  assert.equal((await check()).statusCode, 403);
+  assert.equal((await submit()).statusCode, 403);
+  const reissued = await manage("issue");
+  const replacement = extract(reissued.body.link.path);
+  assert.notEqual(replacement, challenge);
+  clock = Date.parse(close);
+  assert.equal((await check("staff", replacement)).statusCode, 403);
+});
 
 test("attendance success reports CPR projection failure and authorized rebuild never appends or uploads", async () => {
   let recoveries = 0;

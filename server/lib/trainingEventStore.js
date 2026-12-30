@@ -2,10 +2,19 @@ import { getFirebaseAdminDb } from "./firebaseAdmin.js";
 import { requireTrainingEnvironment } from "./trainingDeployment.js";
 import { trainingEventFromSheetRow, trainingEventToSheetRow } from "./trainingEventSchema.js";
 import { groupDigest, trainingEventGroupCollectionName } from "./trainingEventGroupStore.js";
+import { randomUUID } from "node:crypto";
 
 const COLLECTIONS = { qa: "training_events_qa", production: "training_events_production" };
 
 export class TrainingEventConflictError extends Error {}
+
+export function activeMessengerLink(event, now, token) {
+  const link = event?.messengerLink;
+  const expiry = Math.min(link?.expiresAt, Date.parse(event?.signatureCloseAt));
+  return event && ["사용", "TRUE", "Y", "O", "1", "예", "필수", "제외"].includes(trainingEventToSheetRow(event)["사용여부"].toUpperCase())
+    && event.registrationMode !== "admin_offline_cpr_2026" && Number.isFinite(expiry) && expiry > now
+    && link?.token && (token === undefined || token === link.token) ? { token: link.token, expiresAt: expiry } : null;
+}
 
 export class TrainingEventStore {
   constructor({ database = getFirebaseAdminDb, context = () => process.env } = {}) {
@@ -41,6 +50,40 @@ export class TrainingEventStore {
 
   async eventExists(eventId) { return Boolean(await this.getEvent(eventId)); }
 
+  async messengerLink(eventId, { action, token, now, canManage }) {
+    const ref = this.database().collection(this.collectionName).doc(eventId);
+    const read = (snapshot) => {
+      const event = snapshot.data();
+      return event?.environment === this.environment && event.eventId === ref.id ? event : null;
+    };
+    if (!action) return activeMessengerLink(read(await ref.get()), now, token);
+    const manage = (event) => {
+      if (!event || !canManage(event)) throw new TrainingEventConflictError("교육을 관리할 수 없습니다.");
+    };
+    if (action === "read") {
+      const event = read(await ref.get());
+      manage(event);
+      return activeMessengerLink(event, now);
+    }
+    return this.database().runTransaction(async (transaction) => {
+      const event = read(await transaction.get(ref));
+      manage(event);
+      if (action === "revoke") {
+        transaction.update(ref, { messengerLink: null });
+        return null;
+      }
+      const expiresAt = Date.parse(event.signatureCloseAt);
+      const opensAt = Date.parse(event.signatureOpenAt);
+      const link = { token: `msg_${randomUUID()}${randomUUID()}`, expiresAt };
+      if (action !== "issue" || !Number.isFinite(opensAt) || opensAt >= expiresAt ||
+          !activeMessengerLink({ ...event, messengerLink: link }, now)) {
+        throw new TrainingEventConflictError("교육 사용 여부와 서명 기간을 확인해 주세요.");
+      }
+      transaction.update(ref, { messengerLink: link });
+      return link;
+    });
+  }
+
   async saveEvent(values, existing = null, actor = null) {
     const ownerStaffId = String(values?.ownerStaffId || "").normalize("NFKC").trim();
     if (ownerStaffId && !/^[A-Za-z0-9_-]{2,120}$/.test(ownerStaffId)) throw new TrainingEventConflictError("교육 소유자 정보를 확인해 주세요.");
@@ -68,7 +111,11 @@ export class TrainingEventStore {
         createdByStaffId: current.exists ? current.data().createdByStaffId || null : actor?.staffId || null,
         ownerRevision: current.exists ? current.data().ownerRevision || 1 : 1,
         firestoreCreatedAt: current.exists ? current.data().firestoreCreatedAt : now, firestoreUpdatedAt: now };
-      if (current.exists) transaction.update(ref, data);
+      if (current.exists) {
+        const link = current.data().messengerLink;
+        transaction.update(ref, { ...data, ...(link ? { messengerLink: incoming.enabled
+          ? { ...link, expiresAt: Math.min(link.expiresAt, Date.parse(incoming.signatureCloseAt)) } : null } : {}) });
+      }
       else transaction.create(ref, data);
     });
   }

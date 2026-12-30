@@ -27,6 +27,8 @@ export const listTrainingTargets = (eventId) => request("training-targets", { pa
 export const saveTrainingTarget = (body) => request("training-target-save", { method: "POST", body });
 export const saveTrainingTargetsBatch = (body) => request("training-targets-batch-save", { method: "POST", body });
 export const createTrainingQr = (params) => request("training-qr", { params });
+export const getTrainingMessengerLink = (eventId) => request("training-messenger-link", { params: { eventId } });
+export const manageTrainingMessengerLink = (eventId, action) => request("training-messenger-link", { method: "POST", body: { eventId, action } });
 export const listTrainingGroupCandidates = () => request("training-group-candidates");
 export const listTrainingGroups = () => request("training-group-list");
 export const saveTrainingGroup = (body) => request("training-group-save", { method: "POST", body });

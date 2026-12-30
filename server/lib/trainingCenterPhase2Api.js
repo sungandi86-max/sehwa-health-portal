@@ -129,6 +129,13 @@ function qrScope(query) {
 }
 
 async function loadAttendanceContext({ scope, challenge, qrSecret, timestamp, store, groups }) {
+  if (typeof challenge === "string" && /^msg_[a-f0-9-]{72}$/.test(challenge)) {
+    if (!scope.eventId || scope.eventGroupId) return null;
+    const source = parseTrainingSource(await store.readSource(scope.eventId));
+    const events = resolveEvents(source, scope);
+    if (!events.length || !await store.events.messengerLink(scope.eventId, { token: challenge, now: timestamp })) return null;
+    return { source, events, group: null };
+  }
   const payload = readQrChallenge(challenge, { secret: qrSecret, now: timestamp });
   if (!payload || payload.eventId !== scope.eventId || payload.eventGroupId !== scope.eventGroupId) return null;
   if (payload.groupRevision !== undefined || payload.groupDigest !== undefined) {
@@ -426,6 +433,21 @@ export function createTrainingPhase2Handler({ auth = getFirebaseAdminAuth, db = 
           expiresAt: new Date(now().getTime() + 15 * 60 * 1000).toISOString(), eventCount: events.length,
           group: { groupId: group.groupId, name: group.name, revision: group.revision,
             events: events.map((event) => ({ eventId: event.eventId, title: event["교육명"] })) } });
+      }
+      if (resource === "training-messenger-link") {
+        const action = req.method === "GET" ? "read" : body?.action;
+        if (!/^[A-Za-z0-9_-]{3,120}$/.test(eventId) || !["read", "issue", "revoke"].includes(action)
+            || (req.method === "POST" && action === "read")) throw new RangeError("교육과 링크 작업을 확인해 주세요.");
+        const event = await store.events.getEvent(eventId);
+        if (!event) return bad(res, 404, "교육을 찾을 수 없습니다.");
+        const denied = denyUnownedTraining(res, access, event);
+        if (denied) return denied;
+        const link = await store.events.messengerLink(eventId, { action, now: now().getTime(),
+          canManage: (candidate) => canManageTraining(access, candidate) });
+        return res.status(200).json({ ok: true, link: link ? {
+          path: `/training/attendance/${encodeURIComponent(eventId)}?challenge=${encodeURIComponent(link.token)}`,
+          expiresAt: new Date(link.expiresAt).toISOString(),
+        } : null });
       }
       if (resource === "training-qr" && req.method === "GET") {
         if (Buffer.byteLength(secret(), "utf8") < 32) throw new TrainingSourceNotReadyError();

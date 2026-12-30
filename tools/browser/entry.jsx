@@ -21,6 +21,7 @@ import AdminGate from '../../src/components/FirebaseAdminRoleAccessGate.jsx';
 import StaffGate from '../../src/components/FirebaseStaffSubmissionAccessGate.jsx';
 import StudentGate from '../../src/components/FirebaseStudentHealthAccessGate.jsx';
 import Qr from '../../src/pages/FirebaseTrainingQrPage.jsx';
+import {TrainingQrContent} from '../../src/pages/FirebaseTrainingQrPage.jsx';
 import AdminAttendance from '../../src/pages/FirebaseTrainingAttendanceAdminPage.jsx';
 import {TrainingGroupManager} from '../../src/components/TrainingGroupManager.jsx';
 import {TrainingAttendanceContent} from '../../src/pages/TrainingAttendancePage.jsx';
@@ -33,6 +34,14 @@ const bundleEvents=[
 const bundleGroup={groupId:'GROUP-ABC',name:'부서 공동 필수교육',managerStaffId:'OWNER-A',managerName:'담당 A',revision:3,ready:true,lockedAt:null,canEdit:true,canManageQr:true,eventIds:bundleEvents.map(item=>item.eventId),events:bundleEvents.map(item=>({...item,approved:true,canApprove:false}))};
 const bundleCheck=async()=>({ok:true,group:{groupId:bundleGroup.groupId,name:bundleGroup.name,revision:3},items:bundleEvents.map(item=>({eventId:item.eventId,title:item.title,eligible:true,reason:''})),canSubmit:true});
 const bundleSubmit=async()=>({ok:true,eventIds:bundleEvents.map(item=>item.eventId),signedAt:'2026-10-21T07:00:00.000Z',cprProjectionSynced:true});
+const fixtureLink={path:"/fixture/training-messenger-attendance?challenge=msg_fixture",expiresAt:"2026-12-31T01:00:00Z"};
+const fixtureQrEvent=(use)=>({eventId:"EVENT-A","교육명":"합성 교육","사용여부":use});
+const fixtureQrEvents=async()=>({items:[fixtureQrEvent("사용")]});
+const fixtureDisabledQrEvents=async()=>({items:[fixtureQrEvent("미사용")]});
+const fixtureAttendanceSummary=async()=>({counts:{target:85,signed:0,excluded:0},rows:[]});
+const fixtureLoadLink=async()=>({link:null});
+const fixtureChangeLink=async(_,action)=>({link:action==="issue"?fixtureLink:null});
+const fixtureCheckMessenger=async()=>({ok:true,items:[{eventId:"EVENT-A",title:"합성 교육",eligible:true}],canSubmit:true});
 let tbRouteFixture = { screeningType: "employment", revision: 1, source: "self" };
 const loadFixtureTbSelf = async () => ({ item: tbRouteFixture });
 const saveFixtureTbSelf = async ({ screeningType, expectedRevision }) => {
@@ -99,6 +108,11 @@ createRoot(document.getElementById('root')).render(<BrowserRouter><Header/><Rout
  <Route path="/" element={<Home config={{appName:"합성 온라인 보건실",subtitle:"합성 테스트"}}/>}/>
  <Route path="/my-submission-status" element={<MyStatus/>}/>
  <Route path="/fixture/nhis" element={<NhisFixture/>}/>
+ <Route path="/fixture/training-messenger-admin" element={<TrainingQrContent displayName="합성 관리자" eventId="EVENT-A"
+   loadTrainings={location.search ? fixtureDisabledQrEvents : fixtureQrEvents} loadSummary={fixtureAttendanceSummary}
+   loadLink={fixtureLoadLink} changeLink={fixtureChangeLink}/>}/>
+ <Route path="/fixture/training-messenger-attendance" element={<TrainingAttendanceContent displayName="합성 교직원"
+   id="EVENT-A" challenge={new URLSearchParams(location.search).get("challenge")} checkAttendance={fixtureCheckMessenger}/>}/>
  <Route path="/fixture/tb-three-routes" element={<main className="mx-auto max-w-5xl space-y-3 p-3">
   <HealthScreeningTypePanel load={loadFixtureTbSelf} save={saveFixtureTbSelf}/>
   <HealthPanel load={loadFixtureTbAdmin}/>
